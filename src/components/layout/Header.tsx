@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu, Plus, Compass, Cake } from 'lucide-react';
+import { Menu, Plus, Compass, Cake, ShieldCheck, UserCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { getBirthdayInfo } from '../../lib/birthdays';
 
@@ -9,7 +9,7 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripModal }) => {
-  const { activeMenu, selectedTripId, trips, setSelectedTripId } = useApp();
+  const { activeMenu, selectedTripId, trips, setSelectedTripId, currentUser } = useApp();
 
   const selectedTrip = trips.find(t => t.id === selectedTripId);
 
@@ -31,6 +31,8 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
         return 'Produtos & Loja da Agência';
       case 'reports':
         return 'Relatórios & Exportações';
+      case 'coordinators':
+        return 'Coordenadores & Equipe';
       case 'settings':
         return 'Configurações da Agência';
       default:
@@ -114,6 +116,25 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
           <Compass className="h-3.5 w-3.5 text-orange-600" />
           <span>{trips.filter(t => t.status === 'publicada').length} viagens publicadas</span>
         </div>
+
+        {currentUser && (
+          <div
+            className={`hidden xl:flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border ${
+              currentUser.role === 'admin'
+                ? 'bg-orange-50 text-orange-800 border-orange-200'
+                : 'bg-blue-50 text-blue-800 border-blue-200'
+            }`}
+          >
+            {currentUser.role === 'admin' ? (
+              <ShieldCheck className="h-3.5 w-3.5 text-orange-600" />
+            ) : (
+              <UserCheck className="h-3.5 w-3.5 text-blue-600" />
+            )}
+            <span>
+              {currentUser.role === 'admin' ? 'Admin Geral' : `Operador: ${currentUser.name.split(' ')[0]}`}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Zone 3: Primary Action Button */}

@@ -28,6 +28,7 @@ export const SettingsView: React.FC = () => {
     exportDatabaseJson,
     importDatabaseJson,
     auditLogs,
+    coordinators,
   } = useApp();
 
   const [agencyName, setAgencyName] = useState(settings.agencyName);
@@ -52,6 +53,8 @@ export const SettingsView: React.FC = () => {
   const [isTestingSupabase, setIsTestingSupabase] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [auditUserFilter, setAuditUserFilter] = useState('ALL');
+  const [auditSearch, setAuditSearch] = useState('');
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -540,31 +543,99 @@ export const SettingsView: React.FC = () => {
 
       {/* SECTION 4: HISTÓRICO DE AUDITORIA (LOGS RECENTES) */}
       <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100">
-          <History className="h-5 w-5 text-slate-600" />
-          <div>
-            <h3 className="font-bold text-base text-slate-900">
-              Registro de Auditoria & Conformidade LGPD
-            </h3>
-            <p className="text-xs text-slate-500">
-              Rastreabilidade de alterações cadastrais e financeiras da agência
-            </p>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <History className="h-5 w-5 text-slate-600" />
+            <div>
+              <h3 className="font-bold text-base text-slate-900">
+                Registro de Auditoria & Conformidade LGPD
+              </h3>
+              <p className="text-xs text-slate-500">
+                Rastreabilidade completa de quem realizou cada adição, edição ou exclusão no sistema
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <select
+              value={auditUserFilter}
+              onChange={e => setAuditUserFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-orange-500 focus:outline-hidden"
+            >
+              <option value="ALL">Todos os operadores</option>
+              <option value="ADMIN">Admin Geral</option>
+              {coordinators.map(c => (
+                <option key={c.id} value={c.id}>
+                  {c.fullName} ({c.cpf})
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="text"
+              value={auditSearch}
+              onChange={e => setAuditSearch(e.target.value)}
+              placeholder="Buscar ação ou detalhe..."
+              className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:border-orange-500 focus:outline-hidden"
+            />
           </div>
         </div>
 
-        <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 text-xs">
-          {auditLogs.slice(0, 15).map(log => (
-            <div key={log.id} className="py-2.5 flex items-start justify-between gap-4">
-              <div>
-                <span className="font-bold text-slate-800">{log.action}: </span>
-                <span className="text-slate-600">{log.details}</span>
-              </div>
-              <div className="text-[11px] text-slate-400 shrink-0 text-right">
-                <div>{new Date(log.timestamp).toLocaleDateString('pt-BR')}</div>
-                <div>{log.user}</div>
-              </div>
-            </div>
-          ))}
+        <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
+          {auditLogs
+            .filter(log => {
+              if (auditUserFilter === 'ADMIN' && log.userRole === 'operador') return false;
+              if (auditUserFilter !== 'ALL' && auditUserFilter !== 'ADMIN') {
+                const coord = coordinators.find(c => c.id === auditUserFilter);
+                if (!coord) return false;
+                const coordCpfClean = coord.cpf.replace(/\D/g, '');
+                const logCpfClean = (log.userCpf || '').replace(/\D/g, '');
+                const matchesCpf = Boolean(logCpfClean && logCpfClean === coordCpfClean);
+                const matchesName = log.user.trim().toLowerCase() === coord.fullName.trim().toLowerCase();
+                if (!matchesCpf && !matchesName) return false;
+              }
+              const q = auditSearch.trim().toLowerCase();
+              if (q) {
+                return (
+                  log.action.toLowerCase().includes(q) ||
+                  log.details.toLowerCase().includes(q) ||
+                  log.user.toLowerCase().includes(q) ||
+                  (log.userCpf || '').toLowerCase().includes(q)
+                );
+              }
+              return true;
+            })
+            .slice(0, 100)
+            .map(log => {
+              const dt = new Date(log.timestamp);
+              const dateStr = dt.toLocaleDateString('pt-BR');
+              const timeStr = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+              const isOperator = log.userRole === 'operador';
+              return (
+                <div key={log.id} className="py-2.5 flex items-start justify-between gap-4">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-slate-800">{log.action}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          isOperator ? 'bg-blue-100 text-blue-800' : 'bg-orange-100 text-orange-800'
+                        }`}
+                      >
+                        {isOperator ? 'Coordenador' : 'Admin Geral'}
+                      </span>
+                    </div>
+                    <div className="text-slate-600 break-words">{log.details}</div>
+                  </div>
+                  <div className="text-[11px] text-slate-400 shrink-0 text-right">
+                    <div className="font-semibold text-slate-700">{log.user}</div>
+                    {log.userCpf && <div className="font-mono text-slate-500">CPF: {log.userCpf}</div>}
+                    <div>
+                      {dateStr} às {timeStr}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
         </div>
       </div>
     </div>

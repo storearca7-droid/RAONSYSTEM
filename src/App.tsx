@@ -12,6 +12,7 @@ import { FinancialView } from './components/financial/FinancialView';
 import { PartnersView } from './components/partners/PartnersView';
 import { ProductsView } from './components/products/ProductsView';
 import { ReportsView } from './components/reports/ReportsView';
+import { CoordinatorsView } from './components/coordinators/CoordinatorsView';
 import { SettingsView } from './components/settings/SettingsView';
 import { PublicTripPage } from './components/public/PublicTripPage';
 import { PassengerCheckinPage } from './components/public/PassengerCheckinPage';
@@ -28,6 +29,7 @@ const AppContent: React.FC = () => {
     setPublicTripSlug,
     publicCheckinSlug,
     setPublicCheckinSlug,
+    currentUser,
     isLoggedIn,
     createTrip,
     updateTrip,
@@ -118,6 +120,7 @@ const AppContent: React.FC = () => {
                 {activeMenu === 'partners' && <PartnersView />}
                 {activeMenu === 'products' && <ProductsView />}
                 {activeMenu === 'reports' && <ReportsView />}
+                {activeMenu === 'coordinators' && <CoordinatorsView />}
                 {activeMenu === 'settings' && <SettingsView />}
               </>
             )}

@@ -19,6 +19,7 @@ import {
   TripNotice,
   TripCompanionGroup,
   Product,
+  Coordinator,
 } from '../types';
 import {
   INITIAL_SETTINGS,
@@ -32,7 +33,17 @@ import {
   INITIAL_AUDIT_LOGS,
   INITIAL_PRODUCTS,
 } from '../lib/initialData';
-import { generateId, slugify, calculateTripOccupancy, formatBRL, buildWhatsAppLink } from '../lib/utils';
+import {
+  generateId,
+  slugify,
+  calculateTripOccupancy,
+  formatBRL,
+  buildWhatsAppLink,
+  isValidCPF,
+  hasFullName,
+  formatCPF,
+} from '../lib/utils';
+import { normalizeSeatNumber, getEffectiveBusConfig } from '../lib/busSeats';
 import { testSupabaseConnection } from '../lib/supabase';
 
 export type ActiveMenu =
@@ -44,6 +55,7 @@ export type ActiveMenu =
   | 'partners'
   | 'products'
   | 'reports'
+  | 'coordinators'
   | 'settings';
 
 interface AppContextType {
@@ -58,8 +70,23 @@ interface AppContextType {
   setPublicCheckinSlug: (slug: string | null) => void;
   currentUser: UserProfile | null;
   isLoggedIn: boolean;
-  login: (email?: string, password?: string) => boolean;
+  login: (
+    identifier?: string,
+    password?: string,
+    mode?: 'admin' | 'coordinator'
+  ) => { success: boolean; message?: string };
   logout: () => void;
+
+  // Coordinators (Admin Geral only)
+  coordinators: Coordinator[];
+  createCoordinator: (
+    data: Omit<Coordinator, 'id' | 'createdAt' | 'isActive' | 'createdBy'>
+  ) => { success: boolean; coordinator?: Coordinator; message: string };
+  updateCoordinator: (
+    id: string,
+    data: Partial<Coordinator>
+  ) => { success: boolean; message: string };
+  deleteCoordinator: (id: string) => { success: boolean; message: string };
 
   // Domain state
   trips: Trip[];
@@ -141,6 +168,7 @@ interface AppContextType {
       contractedAmount?: number;
       discount?: number;
       paymentMethod?: PaymentMethod;
+      seatNumber?: string;
       notes?: string;
       initialPayment?: { amount: number; paymentMethod: PaymentMethod; notes?: string };
     }
@@ -150,6 +178,11 @@ interface AppContextType {
     registrationId: string,
     newStatus: RegistrationStatus,
     reason?: string
+  ) => { success: boolean; message?: string };
+
+  assignSeatToRegistration: (
+    registrationId: string,
+    seatNumber?: string
   ) => { success: boolean; message?: string };
 
   deleteRegistration: (registrationId: string) => void;
@@ -212,6 +245,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Auth State
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
     const saved = localStorage.getItem('dinho_tour_user');
+    if (saved === 'logged_out') {
+      return null;
+    }
     if (saved) {
       try {
         const u = JSON.parse(saved);
@@ -225,6 +261,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return INITIAL_USER;
   });
   const isLoggedIn = !!currentUser;
+
+  const [coordinators, setCoordinators] = useState<Coordinator[]>(() => {
+    try {
+      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_coordinators');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Domain Collections with Local Storage hydration
   const [trips, setTrips] = useState<Trip[]>(() => {
@@ -433,6 +478,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     try {
+      localStorage.setItem(LOCAL_STORAGE_KEY + '_coordinators', JSON.stringify(coordinators));
+    } catch (e) { console.error(e); }
+  }, [coordinators]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(LOCAL_STORAGE_KEY + '_settings', JSON.stringify(settings));
     } catch (e) { console.error(e); }
   }, [settings]);
@@ -463,7 +514,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // Helper to add audit log
-  const logAction = (action: string, entityType: AuditLog['entityType'], entityId: string, details: string) => {
+  const logAction = (
+    action: string,
+    entityType: AuditLog['entityType'],
+    entityId: string,
+    details: string,
+    overrideUser?: UserProfile
+  ) => {
+    const actor = overrideUser || currentUser;
     const newLog: AuditLog = {
       id: generateId(),
       timestamp: new Date().toISOString(),
@@ -471,22 +529,259 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       entityType,
       entityId,
       details,
-      user: currentUser?.name || 'Sistema Raon System',
+      user: actor?.name || 'Sistema Raon System',
+      userCpf: actor?.cpf,
+      userRole: actor?.role,
     };
     setAuditLogs(prev => [newLog, ...prev.slice(0, 499)]); // keep latest 500
   };
 
-  // Auth
-  const login = (_email?: string, _password?: string) => {
-    const user = INITIAL_USER;
-    setCurrentUser(user);
-    localStorage.setItem('dinho_tour_user', JSON.stringify(user));
-    return true;
+  // Auth (Admin Geral por E-mail ou Coordenador por CPF + senha "admin")
+  const login = (
+    identifier?: string,
+    password?: string,
+    mode?: 'admin' | 'coordinator'
+  ): { success: boolean; message?: string } => {
+    const rawId = (identifier || '').trim();
+    const rawPass = (password || '').trim();
+    const cleanCpf = rawId.replace(/\D/g, '');
+    const isCpfAttempt =
+      mode === 'coordinator' || (mode !== 'admin' && cleanCpf.length === 11 && !rawId.includes('@'));
+
+    if (isCpfAttempt) {
+      if (cleanCpf.length !== 11) {
+        return { success: false, message: 'Informe um CPF válido com 11 dígitos.' };
+      }
+      const coord = coordinators.find(c => c.cpf.replace(/\D/g, '') === cleanCpf);
+      if (!coord) {
+        return {
+          success: false,
+          message: 'CPF não encontrado no cadastro de coordenadores. Solicite acesso ao Admin Geral.',
+        };
+      }
+      if (!coord.isActive) {
+        return {
+          success: false,
+          message: 'Este acesso de coordenador está desativado pelo Admin Geral.',
+        };
+      }
+      if (rawPass !== 'admin') {
+        return {
+          success: false,
+          message: 'Senha incorreta. Para coordenadores, utilize a senha "admin".',
+        };
+      }
+
+      const operatorUser: UserProfile = {
+        id: coord.id,
+        name: coord.fullName,
+        cpf: coord.cpf,
+        email: coord.email,
+        role: 'operador',
+        avatar: coord.photoUrl,
+      };
+      setCurrentUser(operatorUser);
+      setActiveMenu('dashboard');
+      setSelectedTripId(null);
+      localStorage.setItem('dinho_tour_user', JSON.stringify(operatorUser));
+      logAction(
+        'Acesso ao Sistema',
+        'coordinator',
+        coord.id,
+        `Coordenador "${coord.fullName}" (CPF ${formatCPF(coord.cpf)}) entrou no sistema.`,
+        operatorUser
+      );
+      return { success: true };
+    }
+
+    // Admin Geral login
+    const allowedEmails = [
+      INITIAL_USER.email?.toLowerCase(),
+      settings.email?.toLowerCase(),
+    ].filter(Boolean);
+
+    if (!rawId || !allowedEmails.includes(rawId.toLowerCase())) {
+      return {
+        success: false,
+        message: 'E-mail de Admin Geral não reconhecido. Para coordenadores, use a aba Coordenador (CPF).',
+      };
+    }
+
+    if (!rawPass || (rawPass !== 'admin' && rawPass !== '••••••••')) {
+      return {
+        success: false,
+        message: 'Senha incorreta para o Admin Geral.',
+      };
+    }
+
+    const adminUser: UserProfile = { ...INITIAL_USER };
+    setCurrentUser(adminUser);
+    setActiveMenu('dashboard');
+    setSelectedTripId(null);
+    localStorage.setItem('dinho_tour_user', JSON.stringify(adminUser));
+    logAction(
+      'Acesso ao Sistema',
+      'setting',
+      adminUser.id,
+      `Administrador Geral "${adminUser.name}" entrou no sistema.`,
+      adminUser
+    );
+    return { success: true };
   };
 
   const logout = () => {
+    if (currentUser) {
+      logAction(
+        'Saída do Sistema',
+        currentUser.role === 'operador' ? 'coordinator' : 'setting',
+        currentUser.id,
+        `${currentUser.role === 'operador' ? 'Coordenador' : 'Admin Geral'} "${currentUser.name}" encerrou a sessão.`
+      );
+    }
     setCurrentUser(null);
-    localStorage.removeItem('dinho_tour_user');
+    setActiveMenu('dashboard');
+    setSelectedTripId(null);
+    localStorage.setItem('dinho_tour_user', 'logged_out');
+  };
+
+  // COORDINATOR MANAGEMENT (ADMIN GERAL ONLY)
+  const createCoordinator = (
+    data: Omit<Coordinator, 'id' | 'createdAt' | 'isActive' | 'createdBy'>
+  ): { success: boolean; coordinator?: Coordinator; message: string } => {
+    if (currentUser?.role !== 'admin') {
+      return {
+        success: false,
+        message: 'Acesso negado: somente o Admin Geral pode cadastrar coordenadores.',
+      };
+    }
+
+    if (!data.fullName || data.fullName.trim().length < 2) {
+      return {
+        success: false,
+        message: 'Informe o nome do coordenador.',
+      };
+    }
+
+    const cleanCpf = (data.cpf || '').replace(/\D/g, '');
+    if (cleanCpf.length !== 11 || !isValidCPF(cleanCpf)) {
+      return {
+        success: false,
+        message: 'Informe um CPF válido completo (11 dígitos).',
+      };
+    }
+
+    const duplicate = coordinators.find(c => c.cpf.replace(/\D/g, '') === cleanCpf);
+    if (duplicate) {
+      return {
+        success: false,
+        message: `Já existe um coordenador cadastrado com este CPF (${duplicate.fullName}).`,
+      };
+    }
+
+    const id = generateId();
+    const formattedCpf = formatCPF(cleanCpf);
+    const newCoord: Coordinator = {
+      ...data,
+      id,
+      fullName: data.fullName.trim(),
+      cpf: formattedCpf,
+      phone: data.phone?.trim() || '',
+      email: data.email?.trim() || '',
+      city: data.city?.trim() || '',
+      state: data.state?.trim() || '',
+      address: data.address?.trim() || '',
+      addressNumber: data.addressNumber?.trim() || '',
+      notes: data.notes?.trim() || '',
+      photoUrl: data.photoUrl || '',
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      createdBy: currentUser.name,
+    };
+
+    setCoordinators(prev => [newCoord, ...prev]);
+    logAction(
+      'Cadastro de Coordenador',
+      'coordinator',
+      id,
+      `Coordenador "${newCoord.fullName}" (CPF ${formattedCpf}) cadastrado pelo Admin Geral.`
+    );
+    return {
+      success: true,
+      coordinator: newCoord,
+      message: `Coordenador "${newCoord.fullName}" cadastrado! Login: ${formattedCpf} · Senha: admin`,
+    };
+  };
+
+  const updateCoordinator = (
+    id: string,
+    data: Partial<Coordinator>
+  ): { success: boolean; message: string } => {
+    if (currentUser?.role !== 'admin') {
+      return {
+        success: false,
+        message: 'Acesso negado: somente o Admin Geral pode editar coordenadores.',
+      };
+    }
+
+    const existing = coordinators.find(c => c.id === id);
+    if (!existing) {
+      return { success: false, message: 'Coordenador não encontrado.' };
+    }
+
+    let finalCpf = existing.cpf;
+    if (data.cpf !== undefined) {
+      const cleanCpf = data.cpf.replace(/\D/g, '');
+      if (cleanCpf.length !== 11 || !isValidCPF(cleanCpf)) {
+        return { success: false, message: 'CPF inválido.' };
+      }
+      const dup = coordinators.find(c => c.id !== id && c.cpf.replace(/\D/g, '') === cleanCpf);
+      if (dup) {
+        return { success: false, message: `Este CPF já pertence a ${dup.fullName}.` };
+      }
+      finalCpf = formatCPF(cleanCpf);
+    }
+
+    setCoordinators(prev =>
+      prev.map(c => (c.id === id ? { ...c, ...data, cpf: finalCpf } : c))
+    );
+
+    const statusDetail =
+      data.isActive !== undefined && data.isActive !== existing.isActive
+        ? data.isActive
+          ? ' (acesso ativado)'
+          : ' (acesso desativado)'
+        : '';
+
+    logAction(
+      'Edição de Coordenador',
+      'coordinator',
+      id,
+      `Cadastro do coordenador "${data.fullName || existing.fullName}" atualizado${statusDetail}.`
+    );
+    return { success: true, message: 'Coordenador atualizado com sucesso.' };
+  };
+
+  const deleteCoordinator = (id: string): { success: boolean; message: string } => {
+    if (currentUser?.role !== 'admin') {
+      return {
+        success: false,
+        message: 'Acesso negado: somente o Admin Geral pode remover coordenadores.',
+      };
+    }
+
+    const existing = coordinators.find(c => c.id === id);
+    if (!existing) {
+      return { success: false, message: 'Coordenador não encontrado.' };
+    }
+
+    setCoordinators(prev => prev.filter(c => c.id !== id));
+    logAction(
+      'Exclusão de Coordenador',
+      'coordinator',
+      id,
+      `Coordenador "${existing.fullName}" (CPF ${existing.cpf}) removido.`
+    );
+    return { success: true, message: 'Coordenador removido com sucesso.' };
   };
 
   // TRIP ACTIONS
@@ -517,6 +812,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateTrip = (id: string, tripData: Partial<Trip>) => {
+    const existingTrip = trips.find(t => t.id === id);
     setTrips(prev =>
       prev.map(t => {
         if (t.id === id) {
@@ -531,7 +827,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return t;
       })
     );
-    logAction('Edição de Viagem', 'trip', id, `Dados da viagem ID ${id} atualizados.`);
+    logAction(
+      'Edição de Viagem',
+      'trip',
+      id,
+      `Viagem "${tripData.name || existingTrip?.name || id}" atualizada.`
+    );
   };
 
   const duplicateTrip = (id: string): Trip => {
@@ -596,10 +897,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateTraveler = (id: string, travelerData: Partial<Traveler>) => {
+    const existing = travelers.find(t => t.id === id);
     setTravelers(prev =>
       prev.map(t => (t.id === id ? { ...t, ...travelerData } : t))
     );
-    logAction('Edição de Viajante', 'traveler', id, `Dados do viajante ID ${id} atualizados.`);
+    logAction(
+      'Edição de Viajante',
+      'traveler',
+      id,
+      `Dados do viajante "${travelerData.fullName || existing?.fullName || id}" atualizados.`
+    );
   };
 
   const deleteTraveler = (id: string): { success: boolean; message?: string } => {
@@ -625,6 +932,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       contractedAmount?: number;
       discount?: number;
       paymentMethod?: PaymentMethod;
+      seatNumber?: string;
       notes?: string;
       initialPayment?: { amount: number; paymentMethod: PaymentMethod; notes?: string };
     } = {}
@@ -636,6 +944,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (trip.status === 'cancelada' || trip.status === 'encerrada') {
       return { success: false, message: `Esta viagem está com status "${trip.status}" e não aceita novas inscrições.` };
+    }
+
+    // Validate chosen bus seat availability if provided
+    const normalizedSeat = normalizeSeatNumber(options.seatNumber);
+    if (normalizedSeat) {
+      const busConfig = getEffectiveBusConfig(trip);
+      if (busConfig.blockedSeats.includes(normalizedSeat)) {
+        return {
+          success: false,
+          message: `A poltrona ${normalizedSeat} está reservada/bloqueada pela equipe da agência. Escolha outra poltrona livre.`,
+        };
+      }
+      const seatTaken = registrations.find(
+        r =>
+          r.tripId === tripId &&
+          (r.status === 'confirmed' || r.status === 'pending') &&
+          normalizeSeatNumber(r.seatNumber) === normalizedSeat
+      );
+      if (seatTaken) {
+        return {
+          success: false,
+          message: `A poltrona ${normalizedSeat} já foi ocupada por outro viajante! Por favor, escolha outra poltrona disponível.`,
+        };
+      }
     }
 
     // Clean CPF for deduplication
@@ -655,9 +987,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         city: travelerData.city || '',
         state: travelerData.state || '',
         address: travelerData.address || '',
+        addressNumber: travelerData.addressNumber || '',
         emergencyContactName: travelerData.emergencyContactName || '',
         emergencyContactPhone: travelerData.emergencyContactPhone || '',
         notes: travelerData.notes || '',
+        photoUrl: travelerData.photoUrl || '',
         documentUrl: travelerData.documentUrl || '',
         documentName: travelerData.documentName || '',
         documentType: travelerData.documentType || '',
@@ -670,6 +1004,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         email: travelerData.email || existingTraveler.email,
         city: travelerData.city || existingTraveler.city,
         state: travelerData.state || existingTraveler.state,
+        address: travelerData.address || existingTraveler.address,
+        addressNumber: travelerData.addressNumber || existingTraveler.addressNumber,
+        emergencyContactName:
+          travelerData.emergencyContactName || existingTraveler.emergencyContactName,
+        emergencyContactPhone:
+          travelerData.emergencyContactPhone || existingTraveler.emergencyContactPhone,
+        photoUrl: travelerData.photoUrl || existingTraveler.photoUrl,
         birthDate: travelerData.birthDate || existingTraveler.birthDate,
         rg: travelerData.rg || existingTraveler.rg,
       });
@@ -730,6 +1071,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       discount,
       effectiveDue,
       paymentMethod: options.paymentMethod,
+      seatNumber: assignedStatus === 'waitlist' ? undefined : normalizedSeat || undefined,
       notes: options.notes || (options.isPublic ? 'Inscrição realizada via link público' : 'Cadastrado pelo administrador'),
       registeredAt: new Date().toISOString(),
       approvedAt: assignedStatus === 'confirmed' ? new Date().toISOString() : undefined,
@@ -807,6 +1149,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             status: newStatus,
             approvedAt: newStatus === 'confirmed' ? new Date().toISOString() : r.approvedAt,
             cancellationReason: newStatus === 'cancelled' ? reason : undefined,
+            seatNumber: newStatus === 'cancelled' ? undefined : r.seatNumber,
           };
         }
         return r;
@@ -818,6 +1161,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'registration',
       registrationId,
       `Status alterado de "${reg.status}" para "${newStatus}".`
+    );
+
+    return { success: true };
+  };
+
+  const assignSeatToRegistration = (
+    registrationId: string,
+    seatNumber?: string
+  ): { success: boolean; message?: string } => {
+    const reg = registrations.find(r => r.id === registrationId);
+    if (!reg) return { success: false, message: 'Inscrição não encontrada.' };
+
+    const normalizedSeat = normalizeSeatNumber(seatNumber);
+    if (normalizedSeat) {
+      const conflict = registrations.find(
+        r =>
+          r.id !== registrationId &&
+          r.tripId === reg.tripId &&
+          (r.status === 'confirmed' || r.status === 'pending') &&
+          normalizeSeatNumber(r.seatNumber) === normalizedSeat
+      );
+      if (conflict) {
+        return {
+          success: false,
+          message: `A poltrona ${normalizedSeat} já está ocupada por outro passageiro nesta viagem.`,
+        };
+      }
+    }
+
+    setRegistrations(prev =>
+      prev.map(r => (r.id === registrationId ? { ...r, seatNumber: normalizedSeat || undefined } : r))
+    );
+
+    const traveler = travelers.find(t => t.id === reg.travelerId);
+    logAction(
+      'Alocação de Poltrona',
+      'registration',
+      registrationId,
+      normalizedSeat
+        ? `Poltrona ${normalizedSeat} atribuída para ${traveler?.fullName || 'viajante'}.`
+        : `Poltrona removida de ${traveler?.fullName || 'viajante'}.`
     );
 
     return { success: true };
@@ -1090,6 +1474,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteBoardingSession = (tripId: string, sessionId: string) => {
+    const targetTrip = trips.find(t => t.id === tripId);
+    const targetSession = targetTrip?.boardingSessions?.find(s => s.id === sessionId);
     setTrips(prev =>
       prev.map(t => {
         if (t.id === tripId) {
@@ -1098,6 +1484,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return t;
       })
+    );
+    logAction(
+      'Exclusão de Conferência',
+      'trip',
+      tripId,
+      `Conferência "${targetSession?.title || sessionId}" removida da viagem "${targetTrip?.name || tripId}".`
     );
   };
 
@@ -1141,11 +1533,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const session = targetTrip?.boardingSessions?.find(s => s.id === sessionId);
     if (session?.isActive) {
       updateBoardingStatus(registrationId, status, { selfChecked });
+    } else if (!selfChecked) {
+      const reg = registrations.find(r => r.id === registrationId);
+      const traveler = travelers.find(t => t.id === reg?.travelerId);
+      logAction(
+        'Atualização de Embarque',
+        'registration',
+        registrationId,
+        `Passageiro ${traveler?.fullName || registrationId} marcado como "${status}" na conferência "${session?.title || sessionId}".`
+      );
     }
   };
 
   // TRIP PREPARATION CHECKLIST
   const toggleChecklistItem = (tripId: string, itemId: string, isCompleted: boolean) => {
+    const targetTrip = trips.find(t => t.id === tripId);
+    const targetItem = targetTrip?.checklist?.find(i => i.id === itemId);
     setTrips(prev =>
       prev.map(t => {
         if (t.id === tripId) {
@@ -1162,6 +1565,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return t;
       })
+    );
+    logAction(
+      'Checklist da Viagem',
+      'trip',
+      tripId,
+      `Item "${targetItem?.title || itemId}" marcado como ${isCompleted ? 'concluído' : 'pendente'} em "${targetTrip?.name || tripId}".`
     );
   };
 
@@ -1185,6 +1594,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteChecklistItem = (tripId: string, itemId: string) => {
+    const targetTrip = trips.find(t => t.id === tripId);
+    const targetItem = targetTrip?.checklist?.find(i => i.id === itemId);
     setTrips(prev =>
       prev.map(t => {
         if (t.id === tripId) {
@@ -1196,10 +1607,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return t;
       })
     );
+    logAction(
+      'Exclusão de Checklist',
+      'trip',
+      tripId,
+      `Item "${targetItem?.title || itemId}" removido do checklist da viagem.`
+    );
   };
 
   // TRIP NOTICES & ANNOUNCEMENTS
   const addNotice = (tripId: string, notice: Omit<TripNotice, 'id' | 'publishedAt'>) => {
+    const targetTrip = trips.find(t => t.id === tripId);
     const newNotice: TripNotice = {
       ...notice,
       id: generateId(),
@@ -1216,10 +1634,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return t;
       })
     );
-    logAction('Aviso Publicado', 'trip', tripId, `Aviso "${notice.title}" publicado.`);
+    logAction(
+      'Aviso Publicado',
+      'trip',
+      tripId,
+      `Aviso "${notice.title}" (${notice.priority}) publicado em "${targetTrip?.name || tripId}".`
+    );
   };
 
   const deleteNotice = (tripId: string, noticeId: string) => {
+    const targetTrip = trips.find(t => t.id === tripId);
+    const targetNotice = targetTrip?.notices?.find(n => n.id === noticeId);
     setTrips(prev =>
       prev.map(t => {
         if (t.id === tripId) {
@@ -1230,6 +1655,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return t;
       })
+    );
+    logAction(
+      'Exclusão de Aviso',
+      'trip',
+      tripId,
+      `Aviso "${targetNotice?.title || noticeId}" removido da viagem "${targetTrip?.name || tripId}".`
     );
   };
 
@@ -1255,6 +1686,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteCompanionGroup = (tripId: string, groupId: string) => {
+    const targetTrip = trips.find(t => t.id === tripId);
+    const targetGroup = targetTrip?.groups?.find(g => g.id === groupId);
     setTrips(prev =>
       prev.map(t => {
         if (t.id === tripId) {
@@ -1269,6 +1702,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRegistrations(prev =>
       prev.map(r => (r.groupId === groupId ? { ...r, groupId: undefined } : r))
     );
+    logAction(
+      'Exclusão de Grupo',
+      'trip',
+      tripId,
+      `Grupo "${targetGroup?.name || groupId}" removido da viagem.`
+    );
   };
 
   const assignTravelerToGroup = (
@@ -1277,6 +1716,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     seatNumber?: string,
     roomType?: string
   ) => {
+    const reg = registrations.find(r => r.id === registrationId);
+    const traveler = travelers.find(t => t.id === reg?.travelerId);
     setRegistrations(prev =>
       prev.map(r => {
         if (r.id === registrationId) {
@@ -1289,6 +1730,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return r;
       })
+    );
+    logAction(
+      'Alocação em Grupo/Quarto',
+      'registration',
+      registrationId,
+      `Passageiro "${traveler?.fullName || registrationId}" atualizado em grupo/quarto.`
     );
   };
 
@@ -1408,10 +1855,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateExpense = (id: string, expenseData: Partial<Expense>) => {
+    const existing = expenses.find(e => e.id === id);
     setExpenses(prev =>
       prev.map(e => (e.id === id ? { ...e, ...expenseData } : e))
     );
-    logAction('Edição de Despesa', 'expense', id, `Despesa ID ${id} atualizada.`);
+    logAction(
+      'Edição de Despesa',
+      'expense',
+      id,
+      `Despesa "${expenseData.description || existing?.description || id}" atualizada.`
+    );
   };
 
   const deleteExpense = (id: string) => {
@@ -1434,10 +1887,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updatePartner = (id: string, partnerData: Partial<Partner>) => {
+    const existing = partners.find(p => p.id === id);
     setPartners(prev =>
       prev.map(p => (p.id === id ? { ...p, ...partnerData } : p))
     );
-    logAction('Edição de Parceiro', 'partner', id, `Parceiro ID ${id} atualizado.`);
+    logAction(
+      'Edição de Parceiro',
+      'partner',
+      id,
+      `Parceiro "${partnerData.name || existing?.name || id}" atualizado.`
+    );
   };
 
   const deletePartner = (id: string): { success: boolean; message?: string } => {
@@ -1468,10 +1927,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateProduct = (id: string, productData: Partial<Product>) => {
+    const existing = products.find(p => p.id === id);
     setProducts(prev =>
       prev.map(p => (p.id === id ? { ...p, ...productData } : p))
     );
-    logAction('Edição de Produto', 'product', id, `Produto ${id} atualizado.`);
+    logAction(
+      'Edição de Produto',
+      'product',
+      id,
+      `Produto "${productData.name || existing?.name || id}" atualizado.`
+    );
   };
 
   const deleteProduct = (id: string) => {
@@ -1569,6 +2034,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPayments(INITIAL_PAYMENTS);
     setExpenses(INITIAL_EXPENSES);
     setPartners(INITIAL_PARTNERS);
+    setCoordinators([]);
     setAuditLogs(INITIAL_AUDIT_LOGS);
     setSettings(INITIAL_SETTINGS);
     localStorage.clear();
@@ -1585,6 +2051,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       payments,
       expenses,
       partners,
+      coordinators,
       settings,
       auditLogs,
     };
@@ -1603,6 +2070,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (data.payments) setPayments(data.payments);
       if (data.expenses) setExpenses(data.expenses);
       if (data.partners) setPartners(data.partners);
+      if (data.coordinators) setCoordinators(data.coordinators);
       if (data.settings) setSettings(data.settings);
       if (data.auditLogs) setAuditLogs(data.auditLogs);
 
@@ -1628,6 +2096,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isLoggedIn,
         login,
         logout,
+        coordinators,
+        createCoordinator,
+        updateCoordinator,
+        deleteCoordinator,
         trips,
         travelers,
         registrations,
@@ -1662,6 +2134,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteTraveler,
         registerTravelerToTrip,
         updateRegistrationStatus,
+        assignSeatToRegistration,
         deleteRegistration,
         recordPayment,
         refundPayment,

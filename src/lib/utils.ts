@@ -265,3 +265,53 @@ export function calculateTripFinances(
     paymentProgressPercent: totalEffectiveDue > 0 ? Math.min(100, Math.round((totalReceived / totalEffectiveDue) * 100)) : 0,
   };
 }
+
+export function hasFullName(name?: string): boolean {
+  if (!name) return false;
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(p => /[a-zA-ZÀ-ÿ]/.test(p));
+  return parts.length >= 2 && parts[0].length >= 2 && parts[parts.length - 1].length >= 2;
+}
+
+export function compressImageFile(file: File, maxSize = 256): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Falha ao ler imagem'));
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== 'string') {
+        reject(new Error('Formato de imagem inválido'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve(result);
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let { width, height } = img;
+        if (width > height) {
+          if (width > maxSize) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          }
+        } else if (height > maxSize) {
+          width = Math.round((width * maxSize) / height);
+          height = maxSize;
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(result);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+

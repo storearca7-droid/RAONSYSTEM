@@ -24,6 +24,7 @@ import {
   calculateTripOccupancy,
 } from '../../lib/utils';
 import { useApp } from '../../context/AppContext';
+import { getEffectiveBusConfig } from '../../lib/busSeats';
 
 interface SendTripLinkModalProps {
   trip: Trip;
@@ -45,6 +46,8 @@ export const SendTripLinkModal: React.FC<SendTripLinkModalProps> = ({
   if (!isOpen) return null;
 
   const occ = calculateTripOccupancy(trip, registrations);
+  const busConfig = getEffectiveBusConfig(trip);
+  const hasClientSeatSelection = busConfig.enabled && busConfig.allowClientSelection;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
   
@@ -62,16 +65,16 @@ Olá! Venha viajar com a *${settings.agencyName || 'Raon System'}* para *${trip.
 ⏰ *Horário de Saída:* ${trip.departureTime}
 📍 *Ponto de Embarque:* ${trip.departureLocation}
 💰 *Valor por pessoa:* ${formatBRL(trip.pricePerPerson)}
-💳 *Formas de Pagamento:* Pix, Cartão de Crédito (até 12x), Boleto ou Negocie diretamente com o operador!
+${hasClientSeatSelection ? '💺 *Poltronas:* Escolha sua poltrona livre direto no mapa do ônibus!\n' : ''}💳 *Formas de Pagamento:* Pix, Cartão de Crédito (até 12x), Boleto ou Negocie diretamente com o operador!
 
-👉 *Clique no link para ver fotos, programação e RESERVAR sua vaga:*
+👉 *Clique no link para ver fotos, programação${hasClientSeatSelection ? ', escolher sua poltrona' : ''} e RESERVAR sua vaga:*
 ${tripUrl}
 
 ${occ.availableSlots <= 5 ? `⚠️ *Atenção:* Restam apenas ${occ.availableSlots} vagas!` : 'Garanta logo a sua vaga!'}`;
 
   // Short direct message
   const shortWhatsAppMessage = `Olá! 🚌 Venha com a gente para *${trip.name}* (${formatDateRangeBR(trip.departureDate, trip.returnDate)}) por apenas ${formatBRL(trip.pricePerPerson)}! 
-Cadastre seus dados e escolha o pagamento (Pix, Cartão, Boleto ou com o operador) no link: ${tripUrl}`;
+Cadastre seus dados${hasClientSeatSelection ? ', escolha sua poltrona no ônibus' : ''} e escolha o pagamento (Pix, Cartão, Boleto ou com o operador) no link: ${tripUrl}`;
 
   const handleCopy = (text: string, type: 'link' | 'msg_full' | 'msg_short' | 'portal') => {
     navigator.clipboard.writeText(text);
@@ -128,7 +131,7 @@ Cadastre seus dados e escolha o pagamento (Pix, Cartão, Boleto ou com o operado
               <span>Como o cliente utiliza este link?</span>
             </div>
             <p className="leading-relaxed text-slate-600 text-xs">
-              Quando o cliente clicar no link, ele verá a <strong>página oficial da viagem</strong> com fotos, fotos dos produtos, roteiro dia a dia, e o botão <strong>"Quero Viajar / Reservar Agora"</strong>. Ele preenche Nome, CPF, WhatsApp, e escolhe a forma de pagamento: <strong>Pix</strong>, <strong>Cartão de Crédito</strong>, <strong>Boleto</strong> ou <strong>Negociar diretamente com você</strong>.
+              Quando o cliente clicar no link, ele verá a <strong>página oficial da viagem</strong> com fotos, roteiro dia a dia e o botão <strong>"Quero Viajar / Reservar Agora"</strong>. Ele preenche Nome, CPF, WhatsApp{hasClientSeatSelection ? ', escolhe a poltrona livre no mapa do ônibus' : ''} e seleciona o pagamento: <strong>Pix</strong>, <strong>Cartão de Crédito</strong>, <strong>Boleto</strong> ou <strong>Negociar diretamente com você</strong>.
             </p>
           </div>
 

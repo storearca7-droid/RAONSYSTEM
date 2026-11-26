@@ -82,7 +82,7 @@ export interface TripNotice {
   tripId: string;
   title: string;
   message: string;
-  priority: 'informativo' | 'importante' | 'urgente';
+  priority: 'normal' | 'alto' | 'urgente' | 'informativo' | 'importante';
   publishedAt: string;
   isActive: boolean;
 }
@@ -127,6 +127,16 @@ export interface BoardingSession {
   records: Record<string, BoardingSessionRecord>;
 }
 
+export type BusLayoutType = '2x2' | '2x1' | 'van' | 'double_deck';
+
+export interface BusConfig {
+  enabled: boolean; // Mapa de poltronas ativo
+  allowClientSelection: boolean; // Cliente pode escolher poltrona na compra pelo link público
+  totalSeats: number; // Quantidade de poltronas no ônibus/van (ex: 40, 44, 64 no Double Deck, 15 na van)
+  layout: BusLayoutType; // Disposição das fileiras ('2x2' padrão, '2x1' leito cama, 'van', 'double_deck' 2 andares)
+  blockedSeats: string[]; // Poltronas bloqueadas pelo administrador (ex: ['01', '02'])
+}
+
 export interface Trip {
   id: string;
   slug: string;
@@ -153,6 +163,7 @@ export interface Trip {
   gatheringTime?: string; // Horário de apresentação/concentração (ex: "05:30")
   returnTime?: string; // Horário de saída de retorno (ex: "14:00")
   returnArrivalLocation?: string; // Local de chegada do retorno
+  busConfig?: BusConfig; // Controle de poltronas quando a viagem for de ônibus
   notices?: TripNotice[];
   checklist?: TripChecklistItem[];
   groups?: TripCompanionGroup[];
@@ -172,9 +183,11 @@ export interface Traveler {
   city: string;
   state: string;
   address?: string;
+  addressNumber?: string;
   emergencyContactName?: string;
   emergencyContactPhone?: string;
   notes?: string;
+  photoUrl?: string;
   documentUrl?: string;
   documentName?: string;
   documentType?: string; // "image/jpeg", "application/pdf"
@@ -267,10 +280,38 @@ export interface AuditLog {
   id: string;
   timestamp: string;
   action: string;
-  entityType: 'trip' | 'traveler' | 'registration' | 'payment' | 'expense' | 'partner' | 'setting' | 'product';
+  entityType:
+    | 'trip'
+    | 'traveler'
+    | 'registration'
+    | 'payment'
+    | 'expense'
+    | 'partner'
+    | 'setting'
+    | 'product'
+    | 'coordinator';
   entityId: string;
   details: string;
   user: string;
+  userCpf?: string;
+  userRole?: 'admin' | 'operador';
+}
+
+export interface Coordinator {
+  id: string;
+  fullName: string;
+  cpf: string;
+  phone?: string;
+  email?: string;
+  city?: string;
+  state?: string;
+  address?: string;
+  addressNumber?: string;
+  notes?: string;
+  photoUrl?: string;
+  isActive: boolean;
+  createdAt: string;
+  createdBy?: string;
 }
 
 export interface AgencySettings {
@@ -297,7 +338,8 @@ export interface AgencySettings {
 export interface UserProfile {
   id: string;
   name: string;
-  email: string;
+  email?: string;
+  cpf?: string;
   role: 'admin' | 'operador';
   avatar?: string;
 }

@@ -8,12 +8,14 @@ import {
   ShoppingBag,
   BarChart3,
   Settings,
+  ShieldCheck,
   LogOut,
   ExternalLink,
   ChevronRight,
 } from 'lucide-react';
 import { useApp, ActiveMenu } from '../../context/AppContext';
 import { getBirthdayInfo } from '../../lib/birthdays';
+import { TravelerAvatar } from '../common/TravelerAvatar';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -26,6 +28,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const todayCount = travelers.filter(t => getBirthdayInfo(t.birthDate).isToday).length;
   const weekCount = travelers.filter(t => getBirthdayInfo(t.birthDate).isUpcomingWeek).length;
 
+  const isAdmin = currentUser?.role === 'admin';
+
   const menuItems: { id: ActiveMenu; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'trips', label: 'Viagens', icon: Compass },
@@ -35,6 +39,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { id: 'partners', label: 'Parceiros', icon: Handshake },
     { id: 'products', label: 'Produtos', icon: ShoppingBag },
     { id: 'reports', label: 'Relatórios', icon: BarChart3 },
+    ...(isAdmin
+      ? [{ id: 'coordinators' as ActiveMenu, label: 'Coordenadores', icon: ShieldCheck }]
+      : []),
     { id: 'settings', label: 'Configurações', icon: Settings },
   ];
 
@@ -144,15 +151,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         <div className="border-t border-slate-800/80 p-4">
           <div className="flex items-center justify-between rounded-xl bg-slate-900/80 p-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-800 font-semibold text-slate-200 text-sm">
-                {currentUser?.name?.charAt(0) || 'R'}
-              </div>
+              <TravelerAvatar
+                photoUrl={currentUser?.avatar}
+                name={currentUser?.name}
+                size="sm"
+                className="border-slate-700 bg-slate-800 text-slate-200"
+              />
               <div className="min-w-0">
                 <p className="truncate text-xs font-semibold text-white">
                   {currentUser?.name || 'Raon admin'}
                 </p>
                 <p className="truncate text-[10px] text-slate-400">
-                  {currentUser?.role === 'admin' ? 'Administrador' : 'Equipe Raon'}
+                  {isAdmin
+                    ? 'Administrador Geral'
+                    : `Coordenador${currentUser?.cpf ? ` • ${currentUser.cpf}` : ''}`}
                 </p>
               </div>
             </div>

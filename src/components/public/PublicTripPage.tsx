@@ -26,6 +26,8 @@ import {
   Handshake,
   ChevronRight,
   ArrowDown,
+  Armchair,
+  Camera,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { PaymentMethod } from '../../types';
@@ -38,7 +40,13 @@ import {
   isValidCPF,
   calculateTripOccupancy,
   buildWhatsAppLink,
+  hasFullName,
+  compressImageFile,
 } from '../../lib/utils';
+import { BusSeatMap } from '../bus/BusSeatMap';
+import { getTripSeatMapSummary, SeatDetail } from '../../lib/busSeats';
+import { TravelerAvatar } from '../common/TravelerAvatar';
+import { LocationSelector } from '../common/LocationSelector';
 
 interface PublicTripPageProps {
   slug: string;
@@ -61,12 +69,18 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
   const [city, setCity] = useState('');
   const [state, setState] = useState('AL');
   const [address, setAddress] = useState('');
+  const [addressNumber, setAddressNumber] = useState('');
   const [boardingLocationChoice, setBoardingLocationChoice] = useState('');
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
   const [documentUrl, setDocumentUrl] = useState('');
   
+  // Bus seat selection state
+  const [selectedSeat, setSelectedSeat] = useState('');
+  const [seatError, setSeatError] = useState<string | null>(null);
+
   // Payment Method selection: Pix, Cartão de Crédito, Boleto, Negociar com o Operador
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
   const [selectedInstallments, setSelectedInstallments] = useState<number>(1);
@@ -79,6 +93,7 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
     registrationId?: string;
     message: string;
     isWaitlist?: boolean;
+    chosenSeat?: string;
     chosenPaymentMethod: PaymentMethod;
     chosenInstallments?: number;
   } | null>(null);
@@ -105,6 +120,9 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
   }
 
   const occ = calculateTripOccupancy(trip, registrations);
+  const seatSummary = getTripSeatMapSummary(trip, registrations);
+  const showBusSeatSelector =
+    seatSummary.config.enabled && seatSummary.config.allowClientSelection && !occ.isFull;
 
   const scrollToRegistration = () => {
     const el = document.getElementById('quero-viajar');
@@ -153,6 +171,17 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
     setEmergencyPhone(formatted);
   };
 
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 256);
+      setPhotoUrl(compressed);
+    } catch {
+      alert('Não foi possível carregar a foto selecionada.');
+    }
+  };
+
   const handleDocumentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -170,8 +199,8 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
     e.preventDefault();
 
     const fullNameTrimmed = `${firstName.trim()} ${lastName.trim()}`.trim();
-    if (!firstName.trim() || !lastName.trim()) {
-      alert('Por favor, informe seu Nome e Sobrenome.');
+    if (!firstName.trim() || !lastName.trim() || !hasFullName(fullNameTrimmed)) {
+      alert('Por favor, informe seu Nome e Sobrenome completos.');
       return;
     }
     if (!cpf.trim() || cpf.replace(/\D/g, '').length !== 11) {
@@ -186,17 +215,46 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
       alert('Por favor, informe um WhatsApp válido com DDD para contato.');
       return;
     }
-    if (!city.trim()) {
-      alert('Por favor, informe sua cidade.');
+    if (!state.trim() || !city.trim()) {
+      alert('Por favor, selecione primeiro seu Estado (UF) e depois sua Cidade.');
+      return;
+    }
+    if (!emergencyName.trim()) {
+      alert('Por favor, informe o nome do Contato de Emergência.');
+      return;
+    }
+    if (!emergencyPhone.trim() || emergencyPhone.replace(/\D/g, '').length < 10) {
+      alert('Por favor, informe um Telefone de Emergência válido com DDD.');
       return;
     }
 
+    if (showBusSeatSelector) {
+      const isSelectedStillAvailable =
+        Boolean(selectedSeat) &&
+        seatSummary.availableSeats.some(s => s.seatNumber === selectedSeat);
+      if (!isSelectedStillAvailable) {
+        setSelectedSeat('');
+        setSeatError('Por favor, selecione uma poltrona disponível no mapa do ônibus antes de confirmar.');
+        document.getElementById('bus-seat-selector')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+    }
+
+    setSeatError(null);
     setIsSubmitting(true);
+
+    const selectedSeatObj = showBusSeatSelector
+      ? seatSummary.availableSeats.find(s => s.seatNumber === selectedSeat)
+      : undefined;
+    const seatLabelForNote = selectedSeatObj
+      ? `Poltrona Escolhida: Nº ${selectedSeatObj.seatNumber}${selectedSeatObj.deckLabel ? ` (${selectedSeatObj.deckLabel})` : ''}`
+      : '';
 
     setTimeout(() => {
       const fullNotes = [
         notes.trim(),
         boardingLocationChoice.trim() ? `Ponto de Embarque preferido: ${boardingLocationChoice.trim()}` : '',
+        seatLabelForNote,
         paymentMethod === 'Cartão de Crédito' ? `Forma de Pagamento: Cartão de Crédito (${selectedInstallments}x)` : `Forma de Pagamento: ${paymentMethod}`,
       ].filter(Boolean).join(' | ');
 
@@ -212,14 +270,17 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
           city: city.trim(),
           state: state.trim(),
           address: address.trim(),
+          addressNumber: addressNumber.trim(),
           emergencyContactName: emergencyName.trim(),
           emergencyContactPhone: emergencyPhone.trim(),
           notes: fullNotes,
+          photoUrl,
           documentUrl,
         },
         {
           isPublic: true,
           paymentMethod,
+          seatNumber: showBusSeatSelector ? selectedSeat : undefined,
         }
       );
 
@@ -231,10 +292,12 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
           registrationId: res.registrationId,
           message: res.message,
           isWaitlist: res.status === 'waitlist',
+          chosenSeat: showBusSeatSelector ? selectedSeat : undefined,
           chosenPaymentMethod: paymentMethod,
           chosenInstallments: selectedInstallments,
         });
       } else {
+        setSelectedSeat('');
         alert(res.message);
       }
     }, 450);
@@ -262,9 +325,16 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
   // WhatsApp message helper for post-registration
   const getWhatsAppConfirmationUrl = () => {
     const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+    const chosenSeat = submissionResult?.chosenSeat || selectedSeat;
+    const chosenSeatMeta = chosenSeat
+      ? seatSummary.seats.find(s => s.seatNumber === chosenSeat)
+      : undefined;
     const msg = `Olá! Acabei de me cadastrar na viagem *${trip.name}* pelo site!\n` +
       `👤 *Nome:* ${fullName}\n` +
       `📄 *CPF:* ${cpf}\n` +
+      (chosenSeat
+        ? `💺 *Poltrona Escolhida:* Nº ${chosenSeat}${chosenSeatMeta?.deckLabel ? ` (${chosenSeatMeta.deckLabel})` : ''}\n`
+        : '') +
       `💳 *Forma de Pagamento:* ${paymentMethod}${paymentMethod === 'Cartão de Crédito' ? ` (${selectedInstallments}x)` : ''}\n` +
       `Gostaria de confirmar minha reserva e combinar os detalhes!`;
     return buildWhatsAppLink(settings.whatsapp, msg);
@@ -481,8 +551,8 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                   key={notice.id}
                   className={`rounded-2xl border p-4 space-y-1.5 ${
                     notice.priority === 'urgente'
-                      ? 'border-rose-200 bg-rose-50/70 text-rose-950'
-                      : notice.priority === 'importante'
+                      ? 'border-rose-300 bg-rose-50/80 text-rose-950'
+                      : notice.priority === 'alto' || notice.priority === 'importante'
                       ? 'border-amber-200 bg-amber-50/70 text-amber-950'
                       : 'border-blue-200 bg-blue-50/70 text-blue-950'
                   }`}
@@ -647,6 +717,22 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                 <p className="text-xs sm:text-sm text-emerald-800">
                   {submissionResult.message}
                 </p>
+                {submissionResult.chosenSeat && (() => {
+                  const chosenSeatMeta = seatSummary.seats.find(
+                    s => s.seatNumber === submissionResult.chosenSeat
+                  );
+                  return (
+                    <div className="pt-2 flex justify-center">
+                      <div className="inline-flex items-center gap-2 rounded-2xl border-2 border-orange-300 bg-white px-4 py-2 text-xs sm:text-sm font-extrabold text-orange-900 shadow-xs">
+                        <Armchair className="h-4 w-4 text-orange-600" />
+                        <span>
+                          Poltrona Pré-Reservada: Nº {submissionResult.chosenSeat}
+                          {chosenSeatMeta?.deckLabel ? ` (${chosenSeatMeta.deckLabel})` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* PAYMENT INSTRUCTIONS BOX TAILORED TO CHOSEN METHOD */}
@@ -777,6 +863,46 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                   <span>Seus Dados Pessoais</span>
                 </div>
 
+                {/* Foto de Perfil (Opcional) */}
+                <div className="flex items-center gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+                  <TravelerAvatar
+                    photoUrl={photoUrl}
+                    name={`${firstName} ${lastName}`.trim()}
+                    size="lg"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-bold text-slate-800">
+                      Sua Foto de Perfil (Opcional)
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {photoUrl
+                        ? 'Foto adicionada para facilitar sua identificação no embarque.'
+                        : 'Ajuda a equipe a identificar você. Sem foto fica o ícone anônimo padrão.'}
+                    </p>
+                    <div className="flex items-center gap-2 mt-2">
+                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-50">
+                        <Camera className="h-3.5 w-3.5 text-orange-600" />
+                        <span>{photoUrl ? 'Alterar Foto' : 'Enviar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handlePhotoUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {photoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPhotoUrl('')}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* First Name */}
                   <div>
@@ -884,7 +1010,7 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                   </div>
 
                   {/* Birth Date */}
-                  <div>
+                  <div className="sm:col-span-2">
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-bold text-slate-700">
                         Data de Nascimento
@@ -901,26 +1027,41 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                     />
                   </div>
 
-                  {/* City and State */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Cidade / UF *
-                    </label>
-                    <div className="flex gap-2">
+                  {/* Estado FIRST -> Auto-loaded City */}
+                  <div className="sm:col-span-2">
+                    <LocationSelector
+                      stateValue={state}
+                      cityValue={city}
+                      onChangeState={setState}
+                      onChangeCity={setCity}
+                      required
+                    />
+                  </div>
+
+                  {/* Address + Number */}
+                  <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-9">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Endereço (Rua, Avenida, Bairro)
+                      </label>
                       <input
                         type="text"
-                        required
-                        placeholder="Sua cidade"
-                        value={city}
-                        onChange={e => setCity(e.target.value)}
-                        className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm focus:border-orange-500 focus:outline-hidden"
+                        placeholder="Ex: Rua das Flores, Centro"
+                        value={address}
+                        onChange={e => setAddress(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs sm:text-sm focus:border-orange-500 focus:outline-hidden"
                       />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Número
+                      </label>
                       <input
                         type="text"
-                        maxLength={2}
-                        value={state}
-                        onChange={e => setState(e.target.value.toUpperCase())}
-                        className="w-14 rounded-xl border border-slate-200 px-2 py-2 text-xs sm:text-sm text-center font-bold focus:border-orange-500 focus:outline-hidden"
+                        placeholder="Ex: 120 / S/N"
+                        value={addressNumber}
+                        onChange={e => setAddressNumber(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs sm:text-sm focus:border-orange-500 focus:outline-hidden"
                       />
                     </div>
                   </div>
@@ -941,12 +1082,50 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                 </div>
               </div>
 
-              {/* STEP 2: PAYMENT METHOD (PIX, BOLETO, CARTAO, OPERADOR) */}
+              {/* CONDITIONAL STEP 2: BUS SEAT SELECTION */}
+              {showBusSeatSelector && (
+                <div id="bus-seat-selector" className="space-y-4 scroll-mt-24">
+                  <div className="flex items-center justify-between pb-1 border-b border-slate-100">
+                    <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-600 text-white text-xs font-black">
+                        2
+                      </span>
+                      <span>Escolha sua Poltrona no Ônibus *</span>
+                    </div>
+                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                      {seatSummary.availableSeats.length} livres agora
+                    </span>
+                  </div>
+
+                  {seatError && (
+                    <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800 flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                      <span>{seatError}</span>
+                    </div>
+                  )}
+
+                  <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 shadow-xs">
+                    <BusSeatMap
+                      mode="client"
+                      layout={seatSummary.config.layout}
+                      seats={seatSummary.seats}
+                      selectedSeat={selectedSeat}
+                      onSelectSeat={(seat: SeatDetail) => {
+                        setSelectedSeat(seat.seatNumber);
+                        setSeatError(null);
+                      }}
+                      title={`Mapa do Ônibus — ${trip.transportType || 'Turismo'}`}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2 or 3: PAYMENT METHOD (PIX, BOLETO, CARTAO, OPERADOR) */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between pb-1 border-b border-slate-100">
                   <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-600 text-white text-xs font-black">
-                      2
+                      {showBusSeatSelector ? 3 : 2}
                     </span>
                     <span>Escolha a Forma de Pagamento</span>
                   </div>
@@ -1102,11 +1281,11 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                 )}
               </div>
 
-              {/* STEP 3: EMERGENCY & OBSERVATIONS */}
+              {/* STEP 3 or 4: EMERGENCY & OBSERVATIONS */}
               <div className="space-y-4">
                 <div className="flex items-center gap-2 font-bold text-slate-900 text-sm pb-1 border-b border-slate-100">
                   <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-600 text-white text-xs font-black">
-                    3
+                    {showBusSeatSelector ? 4 : 3}
                   </span>
                   <span>Informações Complementares & Observações</span>
                 </div>
@@ -1114,10 +1293,11 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Contato de Emergência (Nome / Parentesco)
+                      Contato de Emergência (Nome / Parentesco) *
                     </label>
                     <input
                       type="text"
+                      required
                       placeholder="Ex: Maria da Silva (Mãe)"
                       value={emergencyName}
                       onChange={e => setEmergencyName(e.target.value)}
@@ -1127,10 +1307,11 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Telefone do Contato de Emergência
+                      Telefone do Contato de Emergência *
                     </label>
                     <input
                       type="text"
+                      required
                       maxLength={16}
                       placeholder="(82) 99999-9999"
                       value={emergencyPhone}

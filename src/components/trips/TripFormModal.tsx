@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, Image, Compass } from 'lucide-react';
-import { Trip, TripCategory, TripStatus } from '../../types';
+import { X, Image, Compass, Bus, Armchair } from 'lucide-react';
+import { Trip, TripCategory, TripStatus, BusLayoutType } from '../../types';
 import { slugify } from '../../lib/utils';
+import { getEffectiveBusConfig } from '../../lib/busSeats';
 
 interface TripFormModalProps {
   isOpen: boolean;
@@ -56,6 +57,10 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   const [pricePerPerson, setPricePerPerson] = useState(1200);
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState<TripStatus>('publicada');
+  const [busEnabled, setBusEnabled] = useState(true);
+  const [busAllowClientSelection, setBusAllowClientSelection] = useState(true);
+  const [busLayout, setBusLayout] = useState<BusLayoutType>('2x2');
+  const [busTotalSeats, setBusTotalSeats] = useState(40);
 
   useEffect(() => {
     if (initialData) {
@@ -80,6 +85,12 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       setPricePerPerson(initialData.pricePerPerson);
       setNotes(initialData.notes || '');
       setStatus(initialData.status);
+
+      const effectiveBus = getEffectiveBusConfig(initialData);
+      setBusEnabled(effectiveBus.enabled);
+      setBusAllowClientSelection(effectiveBus.allowClientSelection);
+      setBusLayout(effectiveBus.layout);
+      setBusTotalSeats(effectiveBus.totalSeats);
     } else {
       setName('');
       setSlug('');
@@ -102,6 +113,10 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       setPricePerPerson(1200);
       setNotes('');
       setStatus('publicada');
+      setBusEnabled(true);
+      setBusAllowClientSelection(true);
+      setBusLayout('2x2');
+      setBusTotalSeats(40);
     }
   }, [initialData, isOpen]);
 
@@ -110,6 +125,35 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
     setName(val);
     if (!initialData) {
       setSlug(slugify(val));
+    }
+  };
+
+  const applyVehiclePreset = (
+    preset: '2x2' | 'double_deck' | '2x1' | 'van' | 'none'
+  ) => {
+    if (preset === 'none') {
+      setBusEnabled(false);
+      setTransportType('Aéreo / Transporte Próprio');
+      return;
+    }
+    setBusEnabled(true);
+    setBusLayout(preset);
+    if (preset === 'double_deck') {
+      setBusTotalSeats(64);
+      setCapacity(prev => (prev < 64 || !initialData ? 64 : prev));
+      setTransportType('Ônibus Double Deck 2 Andares (1º Andar 01-48 / Térreo 49-64)');
+    } else if (preset === '2x1') {
+      setBusTotalSeats(30);
+      if (!initialData) setCapacity(30);
+      setTransportType('Ônibus Leito Total / Cama com ar-condicionado');
+    } else if (preset === 'van') {
+      setBusTotalSeats(15);
+      if (!initialData) setCapacity(15);
+      setTransportType('Van Executiva com ar-condicionado');
+    } else {
+      setBusTotalSeats(44);
+      if (!initialData) setCapacity(44);
+      setTransportType('Ônibus Executivo Turismo com ar-condicionado');
     }
   };
 
@@ -166,6 +210,13 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
         'Despesas pessoais',
       ],
       itinerary: initialData?.itinerary || [],
+      busConfig: {
+        enabled: busEnabled,
+        allowClientSelection: busAllowClientSelection,
+        totalSeats: Math.max(1, Number(busTotalSeats) || Number(capacity) || 40),
+        layout: busLayout,
+        blockedSeats: initialData?.busConfig?.blockedSeats || [],
+      },
     });
     onClose();
   };
@@ -460,6 +511,135 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                   onChange={e => setReturnArrivalLocation(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-hidden"
                 />
+              </div>
+
+              {/* Controle de Poltronas do Ônibus */}
+              <div className="md:col-span-3 rounded-2xl border border-orange-200/80 bg-orange-50/50 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-600 text-white">
+                      <Bus className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h5 className="text-xs font-bold text-slate-900">
+                        Modelo de Ônibus & Controle de Poltronas
+                      </h5>
+                      <p className="text-[11px] text-slate-500">
+                        Escolha o modelo de ônibus para gerar o mapa de poltronas (estilo aviação) para você e para o cliente
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setBusEnabled(!busEnabled)}
+                    className={`flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold border transition-colors ${
+                      busEnabled
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    <Armchair className="h-3.5 w-3.5" />
+                    <span>{busEnabled ? 'Mapa de Poltronas Ativo' : 'Mapa Desativado'}</span>
+                  </button>
+                </div>
+
+                {/* Quick Vehicle Model Presets */}
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {[
+                    { id: '2x2' as const, label: 'Executivo (44 lug.)' },
+                    { id: 'double_deck' as const, label: 'Double Deck 2 Andares (64 lug.)' },
+                    { id: '2x1' as const, label: 'Leito Cama (30 lug.)' },
+                    { id: 'van' as const, label: 'Van (15 lug.)' },
+                    { id: 'none' as const, label: 'Aéreo / Sem mapa' },
+                  ].map(preset => {
+                    const isActive =
+                      preset.id === 'none'
+                        ? !busEnabled
+                        : busEnabled && busLayout === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyVehiclePreset(preset.id)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border transition-colors ${
+                          isActive
+                            ? 'border-orange-500 bg-orange-600 text-white shadow-2xs'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {busEnabled && (
+                  <div className="space-y-2.5 pt-2 border-t border-orange-200/60">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Modelo / Layout do Veículo
+                        </label>
+                        <select
+                          value={busLayout}
+                          onChange={e => {
+                            const nextLayout = e.target.value as BusLayoutType;
+                            setBusLayout(nextLayout);
+                            if (nextLayout === 'double_deck' && busTotalSeats < 64) {
+                              setBusTotalSeats(64);
+                              if (capacity < 64) setCapacity(64);
+                            }
+                          }}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-orange-500 focus:outline-hidden"
+                        >
+                          <option value="2x2">Executivo / Convencional (2 + 2)</option>
+                          <option value="double_deck">Double Deck — 2 Andares (até 64 polt.)</option>
+                          <option value="2x1">Leito Total / Cama (2 + 1)</option>
+                          <option value="van">Van / Micro-ônibus (1 + 2)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Nº de Poltronas
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={busLayout === 'double_deck' ? 64 : 80}
+                          value={busTotalSeats}
+                          onChange={e => {
+                            const next = Math.max(1, Number(e.target.value) || 40);
+                            setBusTotalSeats(next);
+                            if (!initialData) setCapacity(next);
+                          }}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold tabular-nums focus:border-orange-500 focus:outline-hidden"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Escolha pelo Cliente
+                        </label>
+                        <select
+                          value={busAllowClientSelection ? 'yes' : 'no'}
+                          onChange={e => setBusAllowClientSelection(e.target.value === 'yes')}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-orange-500 focus:outline-hidden"
+                        >
+                          <option value="yes">Cliente escolhe na compra</option>
+                          <option value="no">Somente Admin define</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {busLayout === 'double_deck' && (
+                      <div className="rounded-xl border border-orange-200 bg-white px-3 py-2 text-[11px] text-orange-950 font-medium">
+                        <strong>Estrutura Double Deck (2 Andares):</strong> 1º Andar (Piso Superior) com poltronas <strong>01 a 48</strong> · Andar Térreo (Piso Inferior) com poltronas <strong>49 a {Math.max(49, Math.min(64, busTotalSeats))}</strong>.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>

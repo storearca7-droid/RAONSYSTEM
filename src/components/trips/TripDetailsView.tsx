@@ -26,6 +26,12 @@ import {
   AlertCircle,
   Bus,
   MessageCircle,
+  Armchair,
+  Search,
+  UserCheck,
+  UserPlus,
+  X,
+  Camera,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SendTripLinkModal } from './SendTripLinkModal';
@@ -51,11 +57,19 @@ import {
   calculateTripFinances,
   buildWhatsAppLink,
   generateId,
+  hasFullName,
+  compressImageFile,
+  isValidCPF,
 } from '../../lib/utils';
+import { getTripSeatMapSummary, SeatDetail } from '../../lib/busSeats';
+import { TravelerAvatar } from '../common/TravelerAvatar';
+import { LocationSelector } from '../common/LocationSelector';
+import { BusSeatMap } from '../bus/BusSeatMap';
 import { TripBoardingTab } from './tabs/TripBoardingTab';
 import { TripChecklistTab } from './tabs/TripChecklistTab';
 import { TripNoticesTab } from './tabs/TripNoticesTab';
 import { TripGroupsTab } from './tabs/TripGroupsTab';
+import { TripBusSeatsTab } from './tabs/TripBusSeatsTab';
 
 interface TripDetailsViewProps {
   tripId: string;
@@ -65,6 +79,7 @@ interface TripDetailsViewProps {
 
 type DetailsTab =
   | 'overview'
+  | 'seats'
   | 'boarding'
   | 'checklist'
   | 'notices'
@@ -142,6 +157,7 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
   const fin = calculateTripFinances(trip, registrations, payments, expenses);
   const tripRegistrations = registrations.filter(r => r.tripId === trip.id);
   const tripExpenses = expenses.filter(e => e.tripId === trip.id);
+  const seatSummary = getTripSeatMapSummary(trip, registrations);
 
   const handleCopyLink = () => {
     const url = `${window.location.origin}${window.location.pathname}?viagem=${trip.slug}`;
@@ -179,6 +195,7 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
       'RG',
       'WhatsApp',
       'Status Inscrição',
+      'Poltrona',
       'Status Financeiro',
       'Valor Contratado',
       'Valor Pago',
@@ -199,6 +216,7 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
         `"${traveler?.rg || ''}"`,
         `"${traveler?.phone || ''}"`,
         `"${r.status}"`,
+        `"${r.seatNumber || ''}"`,
         `"${r.financialStatus}"`,
         r.effectiveDue.toFixed(2),
         paid.toFixed(2),
@@ -439,6 +457,13 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
           {[
             { id: 'overview', label: 'Visão Geral', count: null },
             {
+              id: 'seats',
+              label: 'Poltronas do Ônibus',
+              count: seatSummary.config.enabled
+                ? `${seatSummary.occupiedSeats.length}/${seatSummary.config.totalSeats}`
+                : null,
+            },
+            {
               id: 'boarding',
               label: 'Embarque & Presença',
               count: `${tripRegistrations.filter(r => r.boardingStatus === 'embarcou').length}/${tripRegistrations.length}`,
@@ -668,6 +693,9 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
         </div>
       )}
 
+      {/* TAB: POLTRONAS DO ÔNIBUS */}
+      {activeTab === 'seats' && <TripBusSeatsTab trip={trip} />}
+
       {/* TAB: EMBARQUE & PRESENÇA */}
       {activeTab === 'boarding' && <TripBoardingTab trip={trip} />}
 
@@ -753,9 +781,31 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
                     return (
                       <tr key={reg.id} className="hover:bg-slate-50/60 transition-colors">
                         <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900">{traveler?.fullName || 'Desconhecido'}</div>
-                          <div className="text-[11px] text-slate-500">
-                            CPF: {traveler ? maskCPF(traveler.cpf) : '-'}
+                          <div className="flex items-center gap-2.5">
+                            <TravelerAvatar
+                              photoUrl={traveler?.photoUrl}
+                              name={traveler?.fullName}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-slate-900">{traveler?.fullName || 'Desconhecido'}</span>
+                                {reg.seatNumber && reg.status !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab('seats')}
+                                    className="inline-flex items-center gap-1 rounded-md bg-orange-50 border border-orange-200 px-1.5 py-0.5 text-[10px] font-bold text-orange-700 hover:bg-orange-100"
+                                    title="Gerenciar poltrona no mapa do ônibus"
+                                  >
+                                    <Armchair className="h-2.5 w-2.5" />
+                                    <span>Polt. {reg.seatNumber}</span>
+                                  </button>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                CPF: {traveler ? maskCPF(traveler.cpf) : '-'}
+                              </div>
+                            </div>
                           </div>
                         </td>
 
@@ -1648,6 +1698,22 @@ const AddTravelerModal: React.FC<AddTravelerModalProps> = ({
   onClose,
   onAddTraveler,
 }) => {
+  const { travelers, registrations } = useApp();
+  const seatSummary = getTripSeatMapSummary(trip, registrations);
+
+  const activeTravelerIdsInTrip = new Set(
+    registrations
+      .filter(r => r.tripId === trip.id && r.status !== 'cancelled')
+      .map(r => r.travelerId)
+  );
+  const availableExistingCount = travelers.filter(t => !activeTravelerIdsInTrip.has(t.id)).length;
+
+  const [selectionMode, setSelectionMode] = useState<'existing' | 'new'>(() =>
+    availableExistingCount > 0 ? 'existing' : 'new'
+  );
+  const [searchExistingTerm, setSearchExistingTerm] = useState('');
+  const [selectedExistingTravelerId, setSelectedExistingTravelerId] = useState('');
+
   const [fullName, setFullName] = useState('');
   const [cpf, setCpf] = useState('');
   const [rg, setRg] = useState('');
@@ -1656,8 +1722,14 @@ const AddTravelerModal: React.FC<AddTravelerModalProps> = ({
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('Maceió');
   const [state, setState] = useState('AL');
+  const [address, setAddress] = useState('');
+  const [addressNumber, setAddressNumber] = useState('');
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [seatNumber, setSeatNumber] = useState('');
+  const [showVisualSeatPicker, setShowVisualSeatPicker] = useState(false);
   const [contractedAmount, setContractedAmount] = useState(trip.pricePerPerson);
   const [discount, setDiscount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
@@ -1665,143 +1737,536 @@ const AddTravelerModal: React.FC<AddTravelerModalProps> = ({
 
   if (!isOpen) return null;
 
+  const selectedExistingTraveler = travelers.find(t => t.id === selectedExistingTravelerId);
+
+  const normalizedSearch = searchExistingTerm.trim().toLowerCase();
+  const searchDigits = searchExistingTerm.replace(/\D/g, '');
+  const filteredExistingTravelers = travelers
+    .filter(t => {
+      if (!normalizedSearch) return true;
+      const nameMatch = t.fullName.toLowerCase().includes(normalizedSearch);
+      const cpfMatch = searchDigits ? t.cpf.replace(/\D/g, '').includes(searchDigits) : false;
+      const phoneMatch = searchDigits ? t.phone.replace(/\D/g, '').includes(searchDigits) : false;
+      const cityMatch = (t.city || '').toLowerCase().includes(normalizedSearch);
+      return nameMatch || cpfMatch || phoneMatch || cityMatch;
+    })
+    .sort((a, b) => {
+      const aInTrip = activeTravelerIdsInTrip.has(a.id) ? 1 : 0;
+      const bInTrip = activeTravelerIdsInTrip.has(b.id) ? 1 : 0;
+      if (aInTrip !== bInTrip) return aInTrip - bInTrip;
+      return a.fullName.localeCompare(b.fullName, 'pt-BR');
+    });
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 256);
+      setPhotoUrl(compressed);
+    } catch {
+      setFormError('Não foi possível processar a foto selecionada.');
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !cpf.trim() || !phone.trim()) {
-      alert('Nome, CPF e WhatsApp são obrigatórios.');
+    setFormError(null);
+
+    const sharedOptions = {
+      seatNumber: seatSummary.config.enabled && seatNumber ? seatNumber : undefined,
+      contractedAmount: Number(contractedAmount),
+      discount: Number(discount),
+      paymentMethod,
+      initialPayment:
+        initialPaymentAmount > 0
+          ? {
+              amount: Number(initialPaymentAmount),
+              paymentMethod,
+              notes: 'Entrada inicial no ato da inscrição',
+            }
+          : undefined,
+    };
+
+    if (selectionMode === 'existing') {
+      if (!selectedExistingTraveler) {
+        setFormError('Por favor, selecione um viajante já cadastrado na lista.');
+        return;
+      }
+
+      onAddTraveler(
+        {
+          fullName: selectedExistingTraveler.fullName,
+          cpf: selectedExistingTraveler.cpf,
+          rg: selectedExistingTraveler.rg,
+          birthDate: selectedExistingTraveler.birthDate,
+          phone: selectedExistingTraveler.phone,
+          email: selectedExistingTraveler.email,
+          city: selectedExistingTraveler.city,
+          state: selectedExistingTraveler.state,
+          address: selectedExistingTraveler.address,
+          addressNumber: selectedExistingTraveler.addressNumber,
+          emergencyContactName: selectedExistingTraveler.emergencyContactName,
+          emergencyContactPhone: selectedExistingTraveler.emergencyContactPhone,
+          photoUrl: selectedExistingTraveler.photoUrl,
+        },
+        sharedOptions
+      );
+      setSeatNumber('');
+      return;
+    }
+
+    if (!hasFullName(fullName)) {
+      setFormError('Informe o nome completo com Nome e Sobrenome (não é permitido apenas o primeiro nome).');
+      return;
+    }
+    if (!cpf.trim() || cpf.replace(/\D/g, '').length !== 11 || !isValidCPF(cpf)) {
+      setFormError('Informe um CPF válido completo (11 dígitos).');
+      return;
+    }
+    if (!phone.trim() || phone.replace(/\D/g, '').length < 10) {
+      setFormError('Informe um WhatsApp válido com DDD.');
+      return;
+    }
+    if (!state.trim() || !city.trim()) {
+      setFormError('Selecione primeiro o Estado (UF) e depois a Cidade.');
+      return;
+    }
+    if (!emergencyName.trim()) {
+      setFormError('O Contato de Emergência é obrigatório.');
+      return;
+    }
+    if (!emergencyPhone.trim() || emergencyPhone.replace(/\D/g, '').length < 10) {
+      setFormError('O Telefone do Contato de Emergência (com DDD) é obrigatório.');
       return;
     }
 
     onAddTraveler(
       {
-        fullName,
-        cpf,
-        rg,
+        fullName: fullName.trim(),
+        cpf: cpf.trim(),
+        rg: rg.trim(),
         birthDate,
-        phone,
-        email,
-        city,
-        state,
-        emergencyContactName: emergencyName,
-        emergencyContactPhone: emergencyPhone,
+        phone: phone.trim(),
+        email: email.trim(),
+        city: city.trim(),
+        state: state.trim(),
+        address: address.trim(),
+        addressNumber: addressNumber.trim(),
+        emergencyContactName: emergencyName.trim(),
+        emergencyContactPhone: emergencyPhone.trim(),
+        photoUrl,
       },
-      {
-        contractedAmount: Number(contractedAmount),
-        discount: Number(discount),
-        paymentMethod,
-        initialPayment:
-          initialPaymentAmount > 0
-            ? {
-                amount: Number(initialPaymentAmount),
-                paymentMethod,
-                notes: 'Entrada inicial no ato da inscrição',
-              }
-            : undefined,
-      }
+      sharedOptions
     );
+    setSeatNumber('');
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
       <div className="relative w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-        <h3 className="text-base font-bold text-slate-900 mb-1">
-          Adicionar Viajante à Viagem
-        </h3>
-        <p className="text-xs text-slate-500 mb-4">
-          Preencha os dados pessoais e as condições acordadas para {trip.name}
-        </p>
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 mb-0.5">
+              Adicionar Viajante à Viagem
+            </h3>
+            <p className="text-xs text-slate-500">
+              Escolha um viajante já cadastrado ou preencha um novo cadastro para {trip.name}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Mode Switcher: Existing Traveler vs New Traveler */}
+        <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 mb-5">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectionMode('existing');
+              setFormError(null);
+            }}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all ${
+              selectionMode === 'existing'
+                ? 'bg-white text-orange-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <UserCheck className="h-4 w-4" />
+            <span>Viajante já Cadastrado</span>
+            <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-700">
+              {availableExistingCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectionMode('new');
+              setFormError(null);
+            }}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all ${
+              selectionMode === 'new'
+                ? 'bg-white text-orange-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>Cadastrar Novo Viajante</span>
+          </button>
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nome Completo *
-              </label>
-              <input
-                type="text"
-                required
-                value={fullName}
-                onChange={e => setFullName(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
-              />
+          {formError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{formError}</span>
             </div>
+          )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">CPF *</label>
-              <input
-                type="text"
-                required
-                placeholder="000.000.000-00"
-                value={cpf}
-                onChange={e => setCpf(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
-              />
+          {selectionMode === 'existing' ? (
+            <div className="space-y-3">
+              {selectedExistingTraveler ? (
+                <div className="rounded-2xl border-2 border-emerald-500 bg-emerald-50/60 p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <TravelerAvatar
+                        photoUrl={selectedExistingTraveler.photoUrl}
+                        name={selectedExistingTraveler.fullName}
+                        size="md"
+                      />
+                      <div>
+                        <div className="text-sm font-bold text-slate-900">
+                          {selectedExistingTraveler.fullName}
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          CPF: <strong>{maskCPF(selectedExistingTraveler.cpf)}</strong> · WhatsApp:{' '}
+                          <strong>{formatPhoneBR(selectedExistingTraveler.phone)}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedExistingTravelerId('')}
+                      className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50"
+                    >
+                      Trocar viajante
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2 border-t border-emerald-200/70 text-[11px] text-slate-600">
+                    {selectedExistingTraveler.rg && <span>RG: {selectedExistingTraveler.rg}</span>}
+                    {selectedExistingTraveler.email && <span>E-mail: {selectedExistingTraveler.email}</span>}
+                    {selectedExistingTraveler.city && (
+                      <span>
+                        Cidade: {selectedExistingTraveler.city}/{selectedExistingTraveler.state}
+                      </span>
+                    )}
+                    {selectedExistingTraveler.birthDate && (
+                      <span>Nascimento: {formatDateBR(selectedExistingTraveler.birthDate)}</span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Buscar viajante cadastrado por nome, CPF, WhatsApp ou cidade..."
+                      value={searchExistingTerm}
+                      onChange={e => setSearchExistingTerm(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 pl-9 pr-3 py-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                    />
+                  </div>
+
+                  <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100 bg-white">
+                    {filteredExistingTravelers.length === 0 ? (
+                      <div className="p-6 text-center space-y-2">
+                        <p className="text-xs text-slate-500">
+                          Nenhum viajante cadastrado encontrado com "{searchExistingTerm}".
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectionMode('new');
+                            setFullName(searchExistingTerm);
+                          }}
+                          className="rounded-lg bg-orange-50 border border-orange-200 px-3 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-100"
+                        >
+                          + Cadastrar "{searchExistingTerm || 'novo'}" agora
+                        </button>
+                      </div>
+                    ) : (
+                      filteredExistingTravelers.map(t => {
+                        const alreadyInTrip = activeTravelerIdsInTrip.has(t.id);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            disabled={alreadyInTrip}
+                            onClick={() => setSelectedExistingTravelerId(t.id)}
+                            className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors ${
+                              alreadyInTrip
+                                ? 'bg-slate-50/80 opacity-60 cursor-not-allowed'
+                                : 'hover:bg-orange-50/70 cursor-pointer'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <TravelerAvatar photoUrl={t.photoUrl} name={t.fullName} size="sm" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900 truncate">
+                                  {t.fullName}
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  CPF: {maskCPF(t.cpf)} · {formatPhoneBR(t.phone)}
+                                  {t.city ? ` · ${t.city}/${t.state}` : ''}
+                                </div>
+                              </div>
+                            </div>
+
+                            {alreadyInTrip ? (
+                              <span className="shrink-0 rounded-md bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                Já na viagem
+                              </span>
+                            ) : (
+                              <span className="shrink-0 rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white">
+                                Selecionar
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
+          ) : (
+            <div className="space-y-3">
+              {/* Profile Photo Picker */}
+              <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3">
+                <TravelerAvatar photoUrl={photoUrl} name={fullName} size="lg" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-xs font-bold text-slate-800">Foto de Perfil do Viajante</div>
+                  <p className="text-[11px] text-slate-500">
+                    {photoUrl
+                      ? 'Foto selecionada para identificação.'
+                      : 'Opcional. Sem foto fica o ícone anônimo padrão.'}
+                  </p>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-50">
+                      <Camera className="h-3.5 w-3.5 text-orange-600" />
+                      <span>{photoUrl ? 'Trocar Foto' : 'Enviar Foto'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePhotoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {photoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoUrl('')}
+                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">RG</label>
-              <input
-                type="text"
-                value={rg}
-                onChange={e => setRg(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
-              />
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nome Completo (Nome e Sobrenome) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Carlos Eduardo da Silva"
+                    value={fullName}
+                    onChange={e => setFullName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp *</label>
-              <input
-                type="text"
-                required
-                placeholder="(82) 90000-0000"
-                value={phone}
-                onChange={e => setPhone(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">CPF *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="000.000.000-00"
+                    value={cpf}
+                    onChange={e => setCpf(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">E-mail</label>
-              <input
-                type="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">RG</label>
+                  <input
+                    type="text"
+                    value={rg}
+                    onChange={e => setRg(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Cidade / UF</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={city}
-                  onChange={e => setCity(e.target.value)}
-                  className="flex-1 rounded-xl border border-slate-200 p-2 text-xs focus:outline-hidden"
-                />
-                <input
-                  type="text"
-                  value={state}
-                  maxLength={2}
-                  onChange={e => setState(e.target.value.toUpperCase())}
-                  className="w-12 rounded-xl border border-slate-200 p-2 text-xs text-center focus:outline-hidden"
-                />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="(82) 90000-0000"
+                    value={phone}
+                    onChange={e => setPhone(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">E-mail</label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Data de Nascimento
+                  </label>
+                  <input
+                    type="date"
+                    value={birthDate}
+                    onChange={e => setBirthDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:outline-hidden"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <LocationSelector
+                    compact
+                    stateValue={state}
+                    cityValue={city}
+                    onChangeState={setState}
+                    onChangeCity={setCity}
+                    required
+                  />
+                </div>
+
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-9">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Endereço (Rua, Avenida, Bairro)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: Rua das Flores, Centro"
+                      value={address}
+                      onChange={e => setAddress(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Número
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: 120 / S/N"
+                      value={addressNumber}
+                      onChange={e => setAddressNumber(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Contato de Emergência (Nome / Parentesco) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Maria da Silva (Mãe)"
+                    value={emergencyName}
+                    onChange={e => setEmergencyName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-orange-500 focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Telefone de Emergência *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="(82) 90000-0000"
+                    value={emergencyPhone}
+                    onChange={e => setEmergencyPhone(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-orange-500 focus:outline-hidden"
+                  />
+                </div>
               </div>
             </div>
+          )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Data de Nascimento
-              </label>
-              <input
-                type="date"
-                value={birthDate}
-                onChange={e => setBirthDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:outline-hidden"
-              />
+          {/* Shared: Poltrona no Ônibus */}
+          {seatSummary.config.enabled && (
+            <div className="border-t border-slate-100 pt-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Poltrona no Ônibus ({seatSummary.availableSeats.length} disponíveis)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowVisualSeatPicker(v => !v)}
+                  className="text-[11px] font-bold text-orange-600 hover:text-orange-700"
+                >
+                  {showVisualSeatPicker ? 'Ocultar mapa visual' : 'Escolher no mapa visual'}
+                </button>
+              </div>
+              <select
+                value={seatNumber}
+                onChange={e => setSeatNumber(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-semibold text-slate-800 focus:border-orange-500 focus:outline-hidden"
+              >
+                <option value="">Definir depois no mapa de poltronas</option>
+                {seatSummary.availableSeats.map(s => (
+                  <option key={s.seatNumber} value={s.seatNumber}>
+                    Poltrona {s.seatNumber}
+                    {s.deckLabel ? ` (${s.deckLabel})` : ''} — {s.positionLabel} (Lado {s.sideLabel})
+                  </option>
+                ))}
+              </select>
+              {showVisualSeatPicker && (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
+                  <BusSeatMap
+                    mode="client"
+                    layout={seatSummary.config.layout}
+                    seats={seatSummary.seats}
+                    selectedSeat={seatNumber}
+                    onSelectSeat={(seat: SeatDetail) => setSeatNumber(seat.seatNumber)}
+                    title="Mapa de Poltronas Disponíveis"
+                  />
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
+          {/* Shared: Condições Financeiras */}
           <div className="border-t border-slate-100 pt-3">
             <h4 className="text-xs font-bold text-slate-700 mb-2 uppercase tracking-wider">
               Condições Financeiras
@@ -1872,9 +2337,10 @@ const AddTravelerModal: React.FC<AddTravelerModalProps> = ({
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-orange-600 px-5 py-2 text-xs font-semibold text-white hover:bg-orange-700"
+              disabled={selectionMode === 'existing' && !selectedExistingTraveler}
+              className="rounded-xl bg-orange-600 px-5 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Salvar Inscrição
+              {selectionMode === 'existing' ? 'Incluir na Viagem' : 'Salvar Inscrição'}
             </button>
           </div>
         </form>

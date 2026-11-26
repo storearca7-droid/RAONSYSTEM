@@ -24,7 +24,7 @@ export const TripNoticesTab: React.FC<TripNoticesTabProps> = ({ trip }) => {
   const [isAdding, setIsAdding] = useState(false);
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
-  const [priority, setPriority] = useState<TripNotice['priority']>('importante');
+  const [priority, setPriority] = useState<TripNotice['priority']>('normal');
 
   const notices = trip.notices || [];
 
@@ -42,6 +42,7 @@ export const TripNoticesTab: React.FC<TripNoticesTabProps> = ({ trip }) => {
 
     setTitle('');
     setMessage('');
+    setPriority('normal');
     setIsAdding(false);
   };
 
@@ -49,23 +50,24 @@ export const TripNoticesTab: React.FC<TripNoticesTabProps> = ({ trip }) => {
     switch (p) {
       case 'urgente':
         return (
-          <span className="rounded-md bg-rose-100 text-rose-800 px-2 py-0.5 text-[10px] font-bold uppercase flex items-center gap-1">
-            <AlertTriangle className="h-3 w-3" />
+          <span className="rounded-md bg-rose-100 text-rose-800 border border-rose-300 px-2 py-0.5 text-[10px] font-bold uppercase flex items-center gap-1">
+            <AlertTriangle className="h-3 w-3 text-rose-600" />
             <span>Urgente</span>
           </span>
         );
+      case 'alto':
       case 'importante':
         return (
-          <span className="rounded-md bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold uppercase flex items-center gap-1">
+          <span className="rounded-md bg-amber-100 text-amber-800 border border-amber-200 px-2 py-0.5 text-[10px] font-bold uppercase flex items-center gap-1">
             <Clock className="h-3 w-3" />
-            <span>Importante</span>
+            <span>Alto</span>
           </span>
         );
       default:
         return (
-          <span className="rounded-md bg-blue-100 text-blue-800 px-2 py-0.5 text-[10px] font-bold uppercase flex items-center gap-1">
+          <span className="rounded-md bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 text-[10px] font-bold uppercase flex items-center gap-1">
             <Info className="h-3 w-3" />
-            <span>Informativo</span>
+            <span>Aviso Normal</span>
           </span>
         );
     }
@@ -85,7 +87,7 @@ export const TripNoticesTab: React.FC<TripNoticesTabProps> = ({ trip }) => {
             </h3>
           </div>
           <p className="text-xs text-slate-500">
-            Publique mudanças de horário, instruções do ponto de encontro e alertas climáticos que aparecem em destaque no link público da viagem.
+            Classifique os avisos como <strong>Aviso Normal</strong>, <strong>Alto</strong> ou <strong>Urgente</strong>. Avisos marcados como <strong>Urgente</strong> aparecem automaticamente na tela principal do Portal do Viajante com borda vermelha neon piscando.
           </p>
         </div>
 
@@ -135,18 +137,27 @@ export const TripNoticesTab: React.FC<TripNoticesTabProps> = ({ trip }) => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nível de Atenção *
+                Nível do Aviso *
               </label>
               <select
                 value={priority}
-                onChange={e => setPriority(e.target.value as any)}
-                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs focus:outline-hidden"
+                onChange={e => setPriority(e.target.value as TripNotice['priority'])}
+                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-semibold focus:border-orange-500 focus:outline-hidden"
               >
-                <option value="importante">Importante (Destaque Âmbar)</option>
-                <option value="urgente">Urgente (Destaque Vermelho)</option>
-                <option value="informativo">Informativo (Destaque Azul)</option>
+                <option value="normal">Aviso normal</option>
+                <option value="alto">Alto</option>
+                <option value="urgente">Urgente</option>
               </select>
             </div>
+
+            {priority === 'urgente' && (
+              <div className="sm:col-span-3 rounded-xl border-2 border-[#ff1e42] bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                <span>
+                  Este aviso será exibido automaticamente na tela principal do Portal do Viajante com borda vermelha neon piscando.
+                </span>
+              </div>
+            )}
 
             <div className="sm:col-span-3">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -194,16 +205,21 @@ export const TripNoticesTab: React.FC<TripNoticesTabProps> = ({ trip }) => {
               key={notice.id}
               className={`rounded-2xl border p-5 shadow-xs space-y-2 transition-all ${
                 notice.priority === 'urgente'
-                  ? 'border-rose-200 bg-rose-50/70 text-rose-950'
-                  : notice.priority === 'importante'
+                  ? 'border-rose-300 bg-rose-50/80 text-rose-950'
+                  : notice.priority === 'alto' || notice.priority === 'importante'
                   ? 'border-amber-200 bg-amber-50/70 text-amber-950'
                   : 'border-blue-200 bg-blue-50/70 text-blue-950'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {getPriorityBadge(notice.priority)}
                   <h4 className="font-bold text-sm text-slate-900">{notice.title}</h4>
+                  {notice.priority === 'urgente' && (
+                    <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                      Destaque na Tela Principal do Portal
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">

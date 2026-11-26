@@ -15,6 +15,7 @@ import {
   X,
   Upload,
   Cake,
+  Camera,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { Traveler } from '../../types';
@@ -24,8 +25,12 @@ import {
   formatDateBR,
   buildWhatsAppLink,
   isValidCPF,
+  hasFullName,
+  compressImageFile,
 } from '../../lib/utils';
 import { getBirthdayInfo } from '../../lib/birthdays';
+import { TravelerAvatar } from '../common/TravelerAvatar';
+import { LocationSelector } from '../common/LocationSelector';
 
 export const TravelersView: React.FC = () => {
   const {
@@ -140,21 +145,30 @@ export const TravelersView: React.FC = () => {
                 return (
                   <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                        <span>{t.fullName}</span>
-                        {bInfo.isToday && (
-                          <span className="rounded-full bg-orange-100 text-orange-800 px-2 py-0.5 text-[10px] font-black animate-pulse">
-                            🎂 Aniversário Hoje!
-                          </span>
-                        )}
-                        {bInfo.isUpcomingWeek && (
-                          <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
-                            🎂 {bInfo.statusText}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        Nasc: {formatDateBR(t.birthDate)} {bInfo.hasBirthday ? `(${bInfo.formattedDayMonth})` : ''}
+                      <div className="flex items-center gap-3">
+                        <TravelerAvatar
+                          photoUrl={t.photoUrl}
+                          name={t.fullName}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                            <span>{t.fullName}</span>
+                            {bInfo.isToday && (
+                              <span className="rounded-full bg-orange-100 text-orange-800 px-2 py-0.5 text-[10px] font-black animate-pulse">
+                                🎂 Aniversário Hoje!
+                              </span>
+                            )}
+                            {bInfo.isUpcomingWeek && (
+                              <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                                🎂 {bInfo.statusText}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Nasc: {formatDateBR(t.birthDate)} {bInfo.hasBirthday ? `(${bInfo.formattedDayMonth})` : ''}
+                          </div>
+                        </div>
                       </div>
                     </td>
 
@@ -184,9 +198,16 @@ export const TravelersView: React.FC = () => {
                       <div className="text-slate-800 font-medium">
                         {t.city} - {t.state}
                       </div>
+                      {t.address && (
+                        <div className="text-[10px] text-slate-500 truncate max-w-[200px]">
+                          {t.address}
+                          {t.addressNumber ? `, nº ${t.addressNumber}` : ''}
+                        </div>
+                      )}
                       {t.emergencyContactName && (
                         <div className="text-[10px] text-slate-500">
                           Emergência: {t.emergencyContactName}
+                          {t.emergencyContactPhone ? ` (${formatPhoneBR(t.emergencyContactPhone)})` : ''}
                         </div>
                       )}
                     </td>
@@ -324,12 +345,26 @@ const TravelerFormModal: React.FC<TravelerFormModalProps> = ({
   const [city, setCity] = useState(initialData?.city || 'Maceió');
   const [state, setState] = useState(initialData?.state || 'AL');
   const [address, setAddress] = useState(initialData?.address || '');
+  const [addressNumber, setAddressNumber] = useState(initialData?.addressNumber || '');
   const [emergencyName, setEmergencyName] = useState(initialData?.emergencyContactName || '');
   const [emergencyPhone, setEmergencyPhone] = useState(initialData?.emergencyContactPhone || '');
   const [notes, setNotes] = useState(initialData?.notes || '');
+  const [photoUrl, setPhotoUrl] = useState(initialData?.photoUrl || '');
   const [documentUrl, setDocumentUrl] = useState(initialData?.documentUrl || '');
+  const [formError, setFormError] = useState<string | null>(null);
 
   if (!isOpen) return null;
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 256);
+      setPhotoUrl(compressed);
+    } catch {
+      setFormError('Não foi possível carregar a foto selecionada.');
+    }
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -346,8 +381,30 @@ const TravelerFormModal: React.FC<TravelerFormModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !cpf.trim() || !phone.trim()) {
-      alert('Nome, CPF e WhatsApp são obrigatórios.');
+    setFormError(null);
+
+    if (!hasFullName(fullName)) {
+      setFormError('Informe o nome completo com Nome e Sobrenome (não é permitido apenas o primeiro nome).');
+      return;
+    }
+    if (!cpf.trim() || cpf.replace(/\D/g, '').length !== 11 || !isValidCPF(cpf)) {
+      setFormError('Informe um CPF válido completo (11 dígitos).');
+      return;
+    }
+    if (!phone.trim() || phone.replace(/\D/g, '').length < 10) {
+      setFormError('Informe um telefone/WhatsApp válido com DDD.');
+      return;
+    }
+    if (!state.trim() || !city.trim()) {
+      setFormError('Selecione primeiro o Estado (UF) e depois a Cidade.');
+      return;
+    }
+    if (!emergencyName.trim()) {
+      setFormError('O nome do Contato de Emergência é obrigatório.');
+      return;
+    }
+    if (!emergencyPhone.trim() || emergencyPhone.replace(/\D/g, '').length < 10) {
+      setFormError('O Telefone de Emergência válido (com DDD) é obrigatório.');
       return;
     }
 
@@ -361,9 +418,11 @@ const TravelerFormModal: React.FC<TravelerFormModalProps> = ({
       city: city.trim(),
       state: state.trim(),
       address: address.trim(),
+      addressNumber: addressNumber.trim(),
       emergencyContactName: emergencyName.trim(),
       emergencyContactPhone: emergencyPhone.trim(),
       notes: notes.trim(),
+      photoUrl,
       documentUrl,
     });
   };
@@ -381,14 +440,58 @@ const TravelerFormModal: React.FC<TravelerFormModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          {/* Profile Photo Picker */}
+          <div className="flex items-center gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+            <TravelerAvatar photoUrl={photoUrl} name={fullName} size="lg" />
+            <div className="flex-1 min-w-0">
+              <div className="text-xs font-bold text-slate-800">
+                Foto de Perfil do Viajante
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {photoUrl
+                  ? 'Foto definida para identificação rápida nas viagens e listas.'
+                  : 'Opcional. Sem foto, será exibido um ícone anônimo padrão.'}
+              </p>
+              <div className="flex items-center gap-2 mt-2">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-50">
+                  <Camera className="h-3.5 w-3.5 text-orange-600" />
+                  <span>{photoUrl ? 'Alterar Foto' : 'Enviar Foto'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+                {photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPhotoUrl('')}
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    Remover
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nome Completo *
+                Nome Completo (Nome e Sobrenome) *
               </label>
               <input
                 type="text"
                 required
+                placeholder="Ex: Carlos Eduardo da Silva"
                 value={fullName}
                 onChange={e => setFullName(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
@@ -400,6 +503,7 @@ const TravelerFormModal: React.FC<TravelerFormModalProps> = ({
               <input
                 type="text"
                 required
+                placeholder="000.000.000-00"
                 value={cpf}
                 onChange={e => setCpf(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
@@ -449,59 +553,69 @@ const TravelerFormModal: React.FC<TravelerFormModalProps> = ({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Cidade / UF</label>
-              <div className="flex gap-2">
+            <div className="sm:col-span-2">
+              <LocationSelector
+                compact
+                stateValue={state}
+                cityValue={city}
+                onChangeState={setState}
+                onChangeCity={setCity}
+                required
+              />
+            </div>
+
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-9">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Endereço (Rua, Avenida, Bairro)
+                </label>
                 <input
                   type="text"
-                  value={city}
-                  onChange={e => setCity(e.target.value)}
-                  className="flex-1 rounded-xl border border-slate-200 p-2 text-xs"
+                  placeholder="Ex: Rua das Flores, Centro"
+                  value={address}
+                  onChange={e => setAddress(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
                 />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Número
+                </label>
                 <input
                   type="text"
-                  value={state}
-                  maxLength={2}
-                  onChange={e => setState(e.target.value.toUpperCase())}
-                  className="w-12 rounded-xl border border-slate-200 p-2 text-xs text-center"
+                  placeholder="Ex: 120 / S/N"
+                  value={addressNumber}
+                  onChange={e => setAddressNumber(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:border-orange-500 focus:outline-hidden"
                 />
               </div>
             </div>
 
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Endereço</label>
-              <input
-                type="text"
-                placeholder="Rua, número, bairro..."
-                value={address}
-                onChange={e => setAddress(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs focus:outline-hidden"
-              />
-            </div>
-
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Contato de Emergência
+                Contato de Emergência (Nome / Parentesco) *
               </label>
               <input
                 type="text"
-                placeholder="Nome (Parentesco)"
+                required
+                placeholder="Ex: Maria da Silva (Mãe)"
                 value={emergencyName}
                 onChange={e => setEmergencyName(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2 text-xs"
+                className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-orange-500 focus:outline-hidden"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Telefone de Emergência
+                Telefone de Emergência *
               </label>
               <input
                 type="text"
+                required
                 placeholder="(82) 90000-0000"
                 value={emergencyPhone}
                 onChange={e => setEmergencyPhone(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2 text-xs"
+                className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-orange-500 focus:outline-hidden"
               />
             </div>
           </div>

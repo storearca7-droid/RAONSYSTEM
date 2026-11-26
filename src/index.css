@@ -22,3 +22,19 @@
     margin: 0 !important;
   }
 }
+
+@keyframes urgentNeonBlink {
+  0%, 100% {
+    border-color: #ff1e42;
+    box-shadow: 0 0 10px rgba(255, 30, 66, 0.8), 0 0 24px rgba(255, 30, 66, 0.45), inset 0 0 8px rgba(255, 30, 66, 0.12);
+  }
+  50% {
+    border-color: #fecdd3;
+    box-shadow: 0 0 2px rgba(255, 30, 66, 0.25), 0 0 5px rgba(255, 30, 66, 0.15);
+  }
+}
+
+.animate-urgent-neon {
+  animation: urgentNeonBlink 1.1s ease-in-out infinite;
+}
+
