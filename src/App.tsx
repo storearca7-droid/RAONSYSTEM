@@ -79,7 +79,7 @@ const AppContent: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#F6F8FC]">
+    <div className="flex h-screen w-full overflow-hidden bg-[#F4F8FF]">
       {/* Sidebar with menus and Raon System branding */}
       <Sidebar
         isOpen={isMobileMenuOpen}
@@ -88,14 +88,14 @@ const AppContent: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Top Header */}
+        {/* Top Header + Mobile Top Icon Tabs */}
         <Header
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           onOpenNewTripModal={handleOpenNewTrip}
         />
 
         {/* Dynamic Viewport */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-8">
+        <main className="flex-1 overflow-y-auto p-3.5 sm:p-6 lg:p-8">
           <div className="mx-auto max-w-7xl">
             {selectedTripId ? (
               <TripDetailsView

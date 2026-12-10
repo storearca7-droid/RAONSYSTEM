@@ -27,6 +27,7 @@ import {
 import { useApp } from '../../../context/AppContext';
 import { Trip, TripRegistration, BoardingStatus, BoardingSession } from '../../../types';
 import { formatPhoneBR, maskCPF, buildWhatsAppLink } from '../../../lib/utils';
+import { WhatsAppIcon } from '../../common/WhatsAppIcon';
 
 interface TripBoardingTabProps {
   trip: Trip;
@@ -223,9 +224,9 @@ export const TripBoardingTab: React.FC<TripBoardingTabProps> = ({ trip }) => {
 
             <button
               onClick={handleShareCheckinWhatsApp}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+              className="flex items-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-bold text-white hover:bg-[#1EBE5D] transition-colors shadow-2xs"
             >
-              <Share2 className="h-4 w-4" />
+              <WhatsAppIcon className="h-4 w-4" />
               <span>WhatsApp</span>
             </button>
 
@@ -570,10 +571,11 @@ export const TripBoardingTab: React.FC<TripBoardingTabProps> = ({ trip }) => {
                             )}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-md bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold hover:bg-amber-200"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#25D366]/15 border border-[#25D366]/30 text-[#128C7E] px-2 py-0.5 text-[10px] font-bold hover:bg-[#25D366]/25 transition-colors"
                             title="Cobrar presença no WhatsApp"
                           >
-                            Avisar
+                            <WhatsAppIcon variant="brand" className="h-3.5 w-3.5" />
+                            <span>Avisar</span>
                           </a>
                         )}
                       </div>

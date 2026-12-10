@@ -6,7 +6,6 @@ import {
   Clock,
   Sparkles,
   Search,
-  MessageCircle,
   Phone,
   Mail,
   MapPin,
@@ -14,7 +13,6 @@ import {
   Filter,
   CheckCircle2,
   AlertTriangle,
-  Send,
   Edit2,
   Copy,
   Check,
@@ -23,6 +21,7 @@ import {
   Compass,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 import { Traveler } from '../../types';
 import {
   getBirthdayInfo,
@@ -282,7 +281,7 @@ export const BirthdaysView: React.FC = () => {
       {/* 2. PROMINENT ALERTS BANNER FOR TODAY & UPCOMING */}
       {/* ======================================================== */}
       {birthdaysToday.length > 0 && (
-        <div className="relative overflow-hidden rounded-2xl border-2 border-orange-500 bg-gradient-to-r from-orange-600 via-amber-600 to-orange-500 p-5 text-white shadow-lg">
+        <div className="relative overflow-hidden rounded-2xl border-2 border-[#FF6B00] bg-gradient-to-r from-[#FF6B00] via-[#FF8800] to-[#0066FF] p-5 text-white shadow-lg">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 relative z-10">
             <div className="flex items-start gap-3.5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-md text-white shadow-inner">
@@ -296,7 +295,7 @@ export const BirthdaysView: React.FC = () => {
                 <h3 className="text-lg sm:text-xl font-black mt-1">
                   Hoje é dia de festa! {birthdaysToday.length} {birthdaysToday.length === 1 ? 'cliente comemora' : 'clientes comemoram'} aniversário hoje!
                 </h3>
-                <p className="text-xs sm:text-sm text-orange-100 max-w-2xl mt-0.5">
+                <p className="text-xs sm:text-sm text-orange-50 max-w-2xl mt-0.5">
                   {birthdaysToday.map(t => `${t.fullName} (${t.birthdayInfo.turningAge} anos)`).join(', ')}.
                   Envie felicitações com cupom de desconto pelo WhatsApp e incentive uma viagem comemorativa!
                 </p>
@@ -306,9 +305,9 @@ export const BirthdaysView: React.FC = () => {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 onClick={() => handleDirectWhatsApp(birthdaysToday[0])}
-                className="flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs sm:text-sm font-bold text-orange-700 hover:bg-orange-50 shadow-md transition-colors"
+                className="flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs sm:text-sm font-bold text-[#071936] hover:bg-orange-50 shadow-md transition-colors"
               >
-                <MessageCircle className="h-4 w-4 text-emerald-600" />
+                <WhatsAppIcon variant="brand" className="h-4.5 w-4.5" />
                 <span>Parabenizar {birthdaysToday[0].fullName.split(' ')[0]}</span>
               </button>
             </div>
@@ -580,9 +579,9 @@ export const BirthdaysView: React.FC = () => {
                   <button
                     onClick={() => handleDirectWhatsApp(t)}
                     title="Enviar felicitações no WhatsApp agora"
-                    className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 active:scale-[0.99] transition-all shadow-xs"
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-bold text-white hover:bg-[#1EBE5D] active:scale-[0.99] transition-all shadow-xs"
                   >
-                    <MessageCircle className="h-3.5 w-3.5" />
+                    <WhatsAppIcon className="h-4 w-4" />
                     <span>WhatsApp</span>
                   </button>
 
@@ -730,9 +729,9 @@ export const BirthdaysView: React.FC = () => {
                   window.open(`https://wa.me/${phoneWithCountry}?text=${encodeURIComponent(text)}`, '_blank');
                   setMessageModalTraveler(null);
                 }}
-                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-emerald-700 shadow-md"
+                className="flex items-center gap-2 rounded-xl bg-[#25D366] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#1EBE5D] shadow-md"
               >
-                <Send className="h-4 w-4" />
+                <WhatsAppIcon className="h-4 w-4" />
                 <span>Abrir e Enviar no WhatsApp</span>
               </button>
             </div>

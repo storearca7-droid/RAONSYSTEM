@@ -14,6 +14,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { Partner, PartnerCategory } from '../../types';
 import { formatPhoneBR, buildWhatsAppLink } from '../../lib/utils';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 
 const CATEGORIES: PartnerCategory[] = [
   'Transportadora',
@@ -190,8 +191,9 @@ export const PartnersView: React.FC = () => {
                     )}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-3.5 py-2 font-bold text-white hover:bg-[#1EBE5D] shadow-2xs transition-colors"
                   >
+                    <WhatsAppIcon className="h-4 w-4" />
                     <span>Falar no WhatsApp</span>
                   </a>
                 </div>

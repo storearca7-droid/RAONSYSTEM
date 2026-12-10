@@ -1,18 +1,12 @@
 import React, { useState } from 'react';
 import {
   X,
-  Share2,
   Copy,
   Check,
   ExternalLink,
-  MessageCircle,
   QrCode,
   Bus,
   Sparkles,
-  CreditCard,
-  FileText,
-  Users,
-  Smartphone,
   Eye,
   CheckCircle2,
 } from 'lucide-react';
@@ -20,11 +14,11 @@ import { Trip } from '../../types';
 import {
   formatBRL,
   formatDateRangeBR,
-  buildWhatsAppLink,
   calculateTripOccupancy,
 } from '../../lib/utils';
 import { useApp } from '../../context/AppContext';
 import { getEffectiveBusConfig } from '../../lib/busSeats';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 
 interface SendTripLinkModalProps {
   trip: Trip;
@@ -94,7 +88,7 @@ Cadastre seus dados${hasClientSeatSelection ? ', escolha sua poltrona no ônibus
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="relative w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl border border-slate-100 flex flex-col max-h-[92vh]">
         {/* Modal Header */}
-        <div className="relative border-b border-slate-100 bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 px-6 py-5 text-white">
+        <div className="relative border-b border-slate-100 bg-gradient-to-r from-[#0066FF] via-[#0088FF] to-[#FF6B00] px-6 py-5 text-white">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
@@ -141,22 +135,22 @@ Cadastre seus dados${hasClientSeatSelection ? ', escolha sua poltrona no ônibus
               onClick={() => setActiveTab('whatsapp')}
               className={`flex-1 py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'whatsapp'
-                  ? 'bg-white text-emerald-700 shadow-xs'
+                  ? 'bg-white text-[#128C7E] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <MessageCircle className="h-4 w-4 text-emerald-600" />
+              <WhatsAppIcon variant="brand" className="h-4 w-4" />
               <span>Enviar via WhatsApp</span>
             </button>
             <button
               onClick={() => setActiveTab('link')}
               className={`flex-1 py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'link'
-                  ? 'bg-white text-orange-700 shadow-xs'
+                  ? 'bg-white text-[#0066FF] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Copy className="h-4 w-4 text-orange-600" />
+              <Copy className="h-4 w-4 text-[#0066FF]" />
               <span>Copiar Link Direto</span>
             </button>
             <button
@@ -167,7 +161,7 @@ Cadastre seus dados${hasClientSeatSelection ? ', escolha sua poltrona no ônibus
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <QrCode className="h-4 w-4 text-slate-700" />
+              <QrCode className="h-4 w-4 text-[#FF6B00]" />
               <span>QR Code na Tela</span>
             </button>
           </div>
@@ -179,7 +173,7 @@ Cadastre seus dados${hasClientSeatSelection ? ', escolha sua poltrona no ônibus
               <div className="rounded-2xl border border-slate-200 bg-white p-4.5 space-y-3 shadow-2xs">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-xs uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                    <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                    <WhatsAppIcon variant="brand" className="h-4 w-4" />
                     Mensagem Completa (Recomendada)
                   </span>
                   <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full font-semibold">
@@ -194,9 +188,9 @@ Cadastre seus dados${hasClientSeatSelection ? ', escolha sua poltrona no ônibus
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     onClick={() => handleOpenWhatsApp(fullWhatsAppMessage)}
-                    className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 px-4 shadow-sm transition-colors"
+                    className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white font-bold text-xs py-2.5 px-4 shadow-sm transition-colors"
                   >
-                    <MessageCircle className="h-4 w-4" />
+                    <WhatsAppIcon className="h-4 w-4" />
                     <span>Abrir e Enviar no WhatsApp</span>
                   </button>
 
@@ -230,9 +224,9 @@ Cadastre seus dados${hasClientSeatSelection ? ', escolha sua poltrona no ônibus
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => handleOpenWhatsApp(shortWhatsAppMessage)}
-                    className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs py-2 px-3 transition-colors"
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#071936] hover:bg-[#0B234A] text-white font-semibold text-xs py-2 px-3 transition-colors"
                   >
-                    <MessageCircle className="h-3.5 w-3.5" />
+                    <WhatsAppIcon variant="brand" className="h-4 w-4" />
                     <span>Enviar Texto Curto</span>
                   </button>
                   <button

@@ -7,15 +7,14 @@ import {
   Clock,
   AlertTriangle,
   ArrowUpRight,
-  Share2,
   Copy,
   Check,
   Bus,
   Cake,
   Sparkles,
-  MessageCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 import {
   formatBRL,
   formatDateRangeBR,
@@ -109,14 +108,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
     <div className="space-y-8 pb-12">
       {/* 🎂 FESTIVE TODAY BIRTHDAY BANNER */}
       {birthdaysToday.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border-2 border-orange-500 bg-gradient-to-r from-orange-50 via-amber-50 to-orange-100/80 p-4 text-orange-950 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border-2 border-[#FF6B00] bg-gradient-to-r from-orange-50 via-amber-50 to-sky-50 p-4 text-orange-950 shadow-sm">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white shadow-xs">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FF6B00] to-[#0066FF] text-white shadow-xs">
               <Cake className="h-6 w-6" />
             </div>
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-full bg-orange-200/80 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-orange-900 tracking-wide">
-                <Sparkles className="h-3 w-3 text-orange-700" />
+                <Sparkles className="h-3 w-3 text-[#FF6B00]" />
                 <span>Notificação de Hoje</span>
               </div>
               <h4 className="font-bold text-sm sm:text-base text-slate-900 mt-0.5">
@@ -136,14 +135,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                 const text = buildBirthdayWhatsAppMessage(traveler, 'Raon System');
                 window.open(`https://wa.me/${phoneWithCountry}?text=${encodeURIComponent(text)}`, '_blank');
               }}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs transition-colors"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#25D366] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1EBE5D] shadow-xs transition-colors"
             >
-              <MessageCircle className="h-4 w-4" />
+              <WhatsAppIcon className="h-4 w-4" />
               <span>WhatsApp Parabéns</span>
             </button>
             <button
               onClick={() => setActiveMenu('birthdays')}
-              className="rounded-xl border border-orange-300 bg-white px-3.5 py-2 text-xs font-semibold text-orange-900 hover:bg-orange-50 transition-colors"
+              className="min-h-[40px] rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#0066FF] hover:bg-blue-50 transition-colors"
             >
               Ver Central
             </button>
@@ -436,9 +435,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                         const text = buildBirthdayWhatsAppMessage(t, 'Raon System');
                         window.open(`https://wa.me/${phoneWithCountry}?text=${encodeURIComponent(text)}`, '_blank');
                       }}
-                      className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition-colors shadow-xs"
+                      className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] py-2 text-xs font-bold text-white hover:bg-[#1EBE5D] transition-colors shadow-xs"
                     >
-                      <MessageCircle className="h-3.5 w-3.5" />
+                      <WhatsAppIcon className="h-4 w-4" />
                       <span>{info.isToday ? 'Parabenizar Hoje' : 'WhatsApp'}</span>
                     </button>
                   </div>
@@ -610,7 +609,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                     <div className="mt-auto pt-3 border-t border-slate-100 flex items-center gap-1.5">
                       <button
                         onClick={() => handleViewTrip(trip.id)}
-                        className="flex-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+                        className="flex-1 min-h-[40px] rounded-xl bg-gradient-to-r from-[#071936] to-[#0052CC] px-3 py-2 text-xs font-semibold text-white hover:opacity-95 transition-opacity"
                       >
                         Ver Detalhes
                       </button>
@@ -618,7 +617,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                       <button
                         onClick={() => setPublicCheckinSlug(trip.slug)}
                         title="Portal do Viajante (Login com CPF) & Presença no Transporte"
-                        className="flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 p-2 text-orange-600 hover:bg-orange-100 transition-colors"
+                        className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-orange-200 bg-orange-50 p-2 text-[#FF6B00] hover:bg-orange-100 transition-colors"
                       >
                         <Bus className="h-4 w-4" />
                       </button>
@@ -626,7 +625,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                       <button
                         onClick={() => handleCopyLink(trip.slug, trip.id)}
                         title="Copiar link público da viagem"
-                        className="flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-600 hover:border-orange-500 hover:text-orange-600 transition-colors"
+                        className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-600 hover:border-[#0066FF] hover:text-[#0066FF] transition-colors"
                       >
                         {copiedTripId === trip.id ? (
                           <Check className="h-4 w-4 text-emerald-600" />
@@ -638,9 +637,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                       <button
                         onClick={() => handleShareWhatsApp(trip)}
                         title="Compartilhar no WhatsApp"
-                        className="flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-600 hover:border-emerald-500 hover:text-emerald-600 transition-colors"
+                        className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[#25D366]/35 bg-[#25D366]/10 p-2 text-[#128C7E] hover:bg-[#25D366] hover:text-white transition-colors"
                       >
-                        <Share2 className="h-4 w-4" />
+                        <WhatsAppIcon className="h-4 w-4" />
                       </button>
                     </div>
                   </div>

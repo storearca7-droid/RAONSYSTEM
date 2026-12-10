@@ -13,18 +13,16 @@ import {
   Trash2,
   ExternalLink,
   Bus,
-  Sparkles,
-  MessageCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { Trip, TripCategory, TripStatus } from '../../types';
 import { SendTripLinkModal } from './SendTripLinkModal';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 import {
   formatBRL,
   formatDateRangeBR,
   calculateTripOccupancy,
   calculateTripFinances,
-  buildWhatsAppLink,
 } from '../../lib/utils';
 
 interface TripsListViewProps {
@@ -147,7 +145,7 @@ export const TripsListView: React.FC<TripsListViewProps> = ({
 
           <button
             onClick={onOpenNewTripModal}
-            className="flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-orange-700"
+            className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FF6B00] to-[#FF9500] px-4 py-2 text-xs font-bold text-white shadow-xs hover:from-[#E55A00] hover:to-[#FF8800]"
           >
             <Plus className="h-4 w-4" />
             <span>Nova Viagem</span>
@@ -386,24 +384,32 @@ export const TripsListView: React.FC<TripsListViewProps> = ({
                     {/* Primary Share CTA */}
                     <button
                       onClick={() => setSharingTrip(trip)}
-                      className="w-full flex items-center justify-center gap-2 rounded-xl bg-linear-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 px-3 py-2.5 text-xs font-bold text-white shadow-xs transition-transform active:scale-[0.99]"
+                      className="w-full flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FF6B00] to-[#FF9500] hover:from-[#E55A00] hover:to-[#FF8800] px-3 py-2 text-xs font-bold text-white shadow-xs transition-transform active:scale-[0.99]"
                     >
                       <Share2 className="h-4 w-4" />
-                      <span>Enviar Link da Viagem (Quero Viajar & Pix)</span>
+                      <span>Enviar Link da Viagem</span>
                     </button>
 
                     <div className="flex items-center gap-1.5">
                       <button
                         onClick={() => setSelectedTripId(trip.id)}
-                        className="flex-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+                        className="flex-1 min-h-[40px] rounded-xl bg-gradient-to-r from-[#0066FF] to-[#0099FF] px-3 py-2 text-xs font-bold text-white hover:from-[#0052CC] hover:to-[#0088EE] transition-colors"
                       >
                         Acessar Gestão
                       </button>
 
                       <button
+                        onClick={() => handleShareWhatsApp(trip)}
+                        title="Compartilhar no WhatsApp"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#25D366] text-white hover:bg-[#1EBE5D] transition-colors shadow-2xs"
+                      >
+                        <WhatsAppIcon className="h-4 w-4" />
+                      </button>
+
+                      <button
                         onClick={() => handleCopyLink(trip.slug, trip.id)}
                         title="Copiar Link de Adesão e Vendas (para o cliente se cadastrar)"
-                        className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:border-orange-500 hover:text-orange-600 transition-colors"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-600 hover:border-[#0066FF] hover:text-[#0066FF] transition-colors"
                       >
                         {copiedTripId === trip.id ? (
                           <Check className="h-4 w-4 text-emerald-600" />
@@ -415,7 +421,7 @@ export const TripsListView: React.FC<TripsListViewProps> = ({
                       <button
                         onClick={() => setPublicTripSlug(trip.slug)}
                         title="Visualizar Página do Cliente (Como o Viajante Vê)"
-                        className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:border-orange-500 hover:text-orange-600 transition-colors"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-600 hover:border-[#0066FF] hover:text-[#0066FF] transition-colors"
                       >
                         <ExternalLink className="h-4 w-4" />
                       </button>

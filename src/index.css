@@ -1,15 +1,40 @@
 @import "tailwindcss";
 
+:root {
+  --raon-blue: #0066ff;
+  --raon-blue-dark: #004fd1;
+  --raon-sky: #00b4ff;
+  --raon-orange: #ff6b00;
+  --raon-orange-dark: #e25700;
+  --raon-gold: #ffa800;
+  --raon-navy: #071936;
+  --raon-surface: #f4f8ff;
+}
+
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #F6F8FC;
-    color: #0F172A;
+    background-color: #f4f8ff;
+    color: #0b1b36;
+    overscroll-behavior-y: contain;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 @media print {
@@ -37,4 +62,3 @@
 .animate-urgent-neon {
   animation: urgentNeonBlink 1.1s ease-in-out infinite;
 }
-

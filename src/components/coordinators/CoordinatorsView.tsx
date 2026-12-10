@@ -262,27 +262,27 @@ export const CoordinatorsView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="rounded-3xl bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 p-6 sm:p-8 text-white shadow-lg">
+      <div className="rounded-3xl bg-gradient-to-r from-[#071936] via-[#0B234A] to-[#0042A6] p-6 sm:p-8 text-white shadow-lg">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full bg-orange-500/20 border border-orange-400/30 px-3 py-1 text-[11px] font-bold text-orange-300 uppercase tracking-wider">
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#FF6B00]/20 border border-[#FF6B00]/40 px-3 py-1 text-[11px] font-bold text-[#FFA800] uppercase tracking-wider">
               <ShieldCheck className="h-3.5 w-3.5" />
               <span>Controle Exclusivo Admin Geral</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
               Coordenadores & Operadores do Sistema
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            <p className="text-xs sm:text-sm text-sky-100/80 leading-relaxed">
               Cadastre os coordenadores autorizados a operar o sistema. Cada coordenador acessa com o próprio{' '}
               <strong className="text-white">CPF</strong> e senha padrão{' '}
-              <code className="rounded bg-white/10 px-1.5 py-0.5 font-bold text-orange-300">admin</code>, e todas as
+              <code className="rounded bg-white/10 px-1.5 py-0.5 font-bold text-[#FFA800]">admin</code>, e todas as
               adições, edições e exclusões ficam gravadas com o nome e CPF do responsável na auditoria.
             </p>
           </div>
 
           <button
             onClick={openCreateModal}
-            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-orange-600 px-5 py-3.5 text-xs sm:text-sm font-bold text-white shadow-md hover:bg-orange-500 transition-colors shrink-0"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6B00] to-[#FF8A00] px-5 py-3.5 text-xs sm:text-sm font-bold text-white shadow-md hover:opacity-95 transition-opacity shrink-0"
           >
             <UserPlus className="h-4 w-4" />
             <span>Cadastrar Coordenador</span>

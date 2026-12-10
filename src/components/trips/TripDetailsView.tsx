@@ -25,16 +25,21 @@ import {
   DollarSign,
   AlertCircle,
   Bus,
-  MessageCircle,
   Armchair,
   Search,
   UserCheck,
   UserPlus,
   X,
   Camera,
+  LayoutDashboard,
+  ClipboardCheck,
+  Bell,
+  CalendarDays,
+  PackageCheck,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SendTripLinkModal } from './SendTripLinkModal';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 import {
   Trip,
   TripRegistration,
@@ -333,60 +338,59 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
   return (
     <div className="space-y-6 pb-16">
       {/* Top Breadcrumb & Actions Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <button
           onClick={onBack}
-          className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 hover:text-orange-600 transition-colors"
+          className="inline-flex min-h-[40px] items-center gap-2 text-xs font-bold text-slate-600 hover:text-[#0066FF] transition-colors self-start"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Voltar para todas as viagens</span>
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Acesso & Links do Portal do Viajante (com login CPF) */}
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           {/* Enviar Link da Viagem (Adesão, WhatsApp, QR Code) */}
           <button
             onClick={() => setIsSendLinkModalOpen(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-linear-to-r from-orange-600 to-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:from-orange-500 hover:to-amber-500 shadow-sm transition-transform active:scale-95"
+            className="col-span-2 sm:col-span-1 flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FF6B00] to-[#FF9500] px-3.5 py-2 text-xs font-extrabold text-white hover:from-[#E55A00] hover:to-[#FF8800] shadow-sm transition-transform active:scale-95"
             title="Enviar link da viagem com WhatsApp, QR Code, opções de pagamento e adesão"
           >
-            <Share2 className="h-4 w-4" />
+            <Share2 className="h-4 w-4 shrink-0" />
             <span>Enviar Link da Viagem</span>
           </button>
 
           <button
             onClick={() => setPublicCheckinSlug(trip.slug)}
-            className="flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-2 text-xs font-bold text-orange-800 hover:bg-orange-100 transition-colors"
+            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2 text-xs font-bold text-[#0066FF] hover:bg-blue-100 transition-colors"
             title="Abrir o Portal do Viajante como os passageiros veem"
           >
-            <Bus className="h-4 w-4 text-orange-600" />
-            <span>Portal do Viajante (CPF)</span>
+            <Bus className="h-4 w-4 text-[#0066FF] shrink-0" />
+            <span className="truncate">Portal (CPF)</span>
           </button>
 
           <button
             onClick={handleCopyPortalLink}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             title="Copiar link direto para os passageiros acessarem com CPF"
           >
-            {copiedPortalLink ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4 text-slate-400" />}
-            <span>{copiedPortalLink ? 'Copiado!' : 'Copiar Link Portal'}</span>
+            {copiedPortalLink ? <Check className="h-4 w-4 text-emerald-600 shrink-0" /> : <Copy className="h-4 w-4 text-[#0066FF] shrink-0" />}
+            <span className="truncate">{copiedPortalLink ? 'Copiado!' : 'Copiar Portal'}</span>
           </button>
 
           <button
             onClick={() => setPublicTripSlug(trip.slug)}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             title="Página de divulgação e novas inscrições"
           >
-            <ExternalLink className="h-4 w-4 text-slate-500" />
-            <span>Página de Vendas</span>
+            <ExternalLink className="h-4 w-4 text-[#FF6B00] shrink-0" />
+            <span className="truncate">Página de Vendas</span>
           </button>
 
           <button
             onClick={() => onEditTrip(trip)}
-            className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#071936] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0B234A] transition-colors"
           >
-            <Edit3 className="h-4 w-4" />
-            <span>Editar Viagem</span>
+            <Edit3 className="h-4 w-4 shrink-0" />
+            <span className="truncate">Editar Viagem</span>
           </button>
         </div>
       </div>
@@ -451,54 +455,72 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
         </div>
       </div>
 
-      {/* Tabs Navigation */}
-      <div className="border-b border-slate-200">
-        <nav className="flex space-x-1 sm:space-x-3 overflow-x-auto py-1 scrollbar-none">
+      {/* Tabs Navigation with Visible Icons */}
+      <div className="rounded-2xl border border-blue-100/90 bg-white p-1.5 shadow-2xs">
+        <nav
+          aria-label="Abas da viagem"
+          className="flex items-center gap-1.5 overflow-x-auto scrollbar-none"
+        >
           {[
-            { id: 'overview', label: 'Visão Geral', count: null },
+            { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard, count: null },
             {
               id: 'seats',
-              label: 'Poltronas do Ônibus',
+              label: 'Poltronas',
+              icon: Armchair,
               count: seatSummary.config.enabled
                 ? `${seatSummary.occupiedSeats.length}/${seatSummary.config.totalSeats}`
                 : null,
             },
             {
               id: 'boarding',
-              label: 'Embarque & Presença',
+              label: 'Embarque',
+              icon: UserCheck,
               count: `${tripRegistrations.filter(r => r.boardingStatus === 'embarcou').length}/${tripRegistrations.length}`,
             },
             {
               id: 'checklist',
-              label: 'Checklist Pré-Viagem',
+              label: 'Checklist',
+              icon: ClipboardCheck,
               count: `${(trip.checklist || []).filter(i => i.isCompleted).length}/${(trip.checklist || []).length}`,
             },
-            { id: 'notices', label: 'Avisos da Viagem', count: trip.notices?.length || 0 },
-            { id: 'groups', label: 'Grupos & Quartos', count: trip.groups?.length || 0 },
-            { id: 'travelers', label: 'Viajantes', count: tripRegistrations.length },
-            { id: 'itinerary', label: 'Roteiro Dia a Dia', count: trip.itinerary?.length || 0 },
-            { id: 'financial', label: 'Financeiro', count: null },
-            { id: 'expenses', label: 'Despesas', count: tripExpenses.length },
-            { id: 'partners', label: 'Parceiros', count: null },
-            { id: 'inclusions', label: 'Inclusos & Não Inclusos', count: null },
-          ].map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as DetailsTab)}
-              className={`flex items-center gap-1.5 border-b-2 px-2.5 sm:px-3 py-3 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-                activeTab === tab.id
-                  ? 'border-orange-600 text-orange-600'
-                  : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {tab.count !== null && (
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          ))}
+            { id: 'notices', label: 'Avisos', icon: Bell, count: trip.notices?.length || 0 },
+            { id: 'groups', label: 'Grupos', icon: Users, count: trip.groups?.length || 0 },
+            { id: 'travelers', label: 'Viajantes', icon: UserPlus, count: tripRegistrations.length },
+            { id: 'itinerary', label: 'Roteiro', icon: CalendarDays, count: trip.itinerary?.length || 0 },
+            { id: 'financial', label: 'Financeiro', icon: Wallet, count: null },
+            { id: 'expenses', label: 'Despesas', icon: Receipt, count: tripExpenses.length },
+            { id: 'partners', label: 'Parceiros', icon: Handshake, count: null },
+            { id: 'inclusions', label: 'Inclusos', icon: PackageCheck, count: null },
+          ].map(tab => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id as DetailsTab)}
+                className={`flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all whitespace-nowrap active:scale-[0.98] ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#0066FF] to-[#0099FF] text-white shadow-sm shadow-blue-500/20'
+                    : 'text-slate-700 hover:bg-blue-50/70 hover:text-[#0066FF]'
+                }`}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-[#0066FF]'}`} />
+                <span>{tab.label}</span>
+                {tab.count !== null && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
       </div>
 
@@ -1422,8 +1444,9 @@ export const TripDetailsView: React.FC<TripDetailsViewProps> = ({
                       )}
                       target="_blank"
                       rel="noreferrer"
-                      className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 flex items-center gap-1.5"
+                      className="rounded-xl bg-[#25D366] px-3 py-2 text-xs font-bold text-white hover:bg-[#1EBE5D] flex items-center gap-1.5 shadow-2xs transition-colors"
                     >
+                      <WhatsAppIcon className="h-4 w-4" />
                       <span>WhatsApp</span>
                     </a>
                   </div>

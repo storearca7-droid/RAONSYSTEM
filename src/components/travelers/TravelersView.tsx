@@ -31,6 +31,7 @@ import {
 import { getBirthdayInfo } from '../../lib/birthdays';
 import { TravelerAvatar } from '../common/TravelerAvatar';
 import { LocationSelector } from '../common/LocationSelector';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 
 export const TravelersView: React.FC = () => {
   const {
@@ -93,26 +94,26 @@ export const TravelersView: React.FC = () => {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setActiveMenu('birthdays')}
-            className="flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-orange-700 hover:bg-orange-100 transition-colors"
+            className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs sm:text-sm font-bold text-[#0066FF] hover:bg-blue-100 transition-colors"
           >
-            <Cake className="h-4 w-4 text-orange-600" />
-            <span>Central de Aniversariantes</span>
+            <Cake className="h-4 w-4 text-[#0066FF]" />
+            <span>Aniversariantes</span>
           </button>
 
           <button
             onClick={handleOpenNew}
-            className="flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-orange-700"
+            className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FF6B00] to-[#FF9500] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs hover:from-[#E55A00] hover:to-[#FF8800]"
           >
             <Plus className="h-4 w-4" />
-            <span>+ Novo Viajante</span>
+            <span>Novo Viajante</span>
           </button>
         </div>
       </div>
 
-      {/* Travelers Table */}
+      {/* Travelers Mobile Cards + Desktop Table */}
       {filteredTravelers.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center">
           <Users className="mx-auto h-12 w-12 text-slate-300" />
@@ -124,8 +125,94 @@ export const TravelersView: React.FC = () => {
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-          <table className="w-full text-left text-xs">
+        <>
+          {/* Premium Mobile Cards (< md) */}
+          <div className="grid grid-cols-1 gap-3 md:hidden">
+            {filteredTravelers.map(t => {
+              const bInfo = getBirthdayInfo(t.birthDate);
+              return (
+                <div
+                  key={t.id}
+                  className="rounded-2xl border border-blue-100/90 bg-white p-4 shadow-2xs space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <TravelerAvatar photoUrl={t.photoUrl} name={t.fullName} size="md" />
+                      <div className="min-w-0">
+                        <h3 className="font-extrabold text-sm text-slate-900 truncate">
+                          {t.fullName}
+                        </h3>
+                        <p className="text-[11px] font-mono text-slate-500">
+                          CPF: {maskCPF(t.cpf)}
+                        </p>
+                        {(bInfo.isToday || bInfo.isUpcomingWeek) && (
+                          <span className="mt-1 inline-block rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-[#FF6B00]">
+                            🎂 {bInfo.isToday ? 'Aniversário Hoje!' : bInfo.statusText}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() => handleEdit(t)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:border-[#0066FF] hover:text-[#0066FF]"
+                        title="Editar"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(t)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-100 bg-rose-50/50 text-rose-600 hover:bg-rose-100"
+                        title="Excluir"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Telefone</span>
+                      <span className="font-semibold text-slate-800">{formatPhoneBR(t.phone) || '-'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Cidade / UF</span>
+                      <span className="font-semibold text-slate-800">
+                        {t.city} - {t.state}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    {t.phone && (
+                      <a
+                        href={buildWhatsAppLink(t.phone, `Olá ${t.fullName}, equipe Raon System falando:`)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-bold text-white hover:bg-[#1EBE5D] shadow-2xs"
+                      >
+                        <WhatsAppIcon className="h-4 w-4" />
+                        <span>Falar no WhatsApp</span>
+                      </a>
+                    )}
+                    {t.documentUrl && (
+                      <button
+                        onClick={() => setDocumentPreviewUrl(t.documentUrl!)}
+                        className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-[#0066FF]"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Documento</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+            <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               <tr>
                 <th className="py-3 px-4">Nome Completo</th>
@@ -185,9 +272,10 @@ export const TravelersView: React.FC = () => {
                             href={buildWhatsAppLink(t.phone, `Olá ${t.fullName}, equipe Raon System falando:`)}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#25D366]/15 border border-[#25D366]/30 px-2 py-0.5 text-[10px] font-bold text-[#128C7E] hover:bg-[#25D366]/25 transition-colors"
                           >
-                            WhatsApp
+                            <WhatsAppIcon variant="brand" className="h-3.5 w-3.5" />
+                            <span>WhatsApp</span>
                           </a>
                         )}
                       </div>
@@ -276,6 +364,7 @@ export const TravelersView: React.FC = () => {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {/* MODAL: CRIAR / EDITAR VIAJANTE */}

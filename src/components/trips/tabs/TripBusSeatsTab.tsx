@@ -12,7 +12,6 @@ import {
   Sparkles,
   Users,
   ShieldCheck,
-  MessageCircle,
   Wand2,
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
@@ -25,6 +24,7 @@ import {
 import { BusSeatMap } from '../../bus/BusSeatMap';
 import { formatPhoneBR, maskCPF, buildWhatsAppLink } from '../../../lib/utils';
 import { TravelerAvatar } from '../../common/TravelerAvatar';
+import { WhatsAppIcon } from '../../common/WhatsAppIcon';
 
 interface TripBusSeatsTabProps {
   trip: Trip;
@@ -397,10 +397,10 @@ export const TripBusSeatsTab: React.FC<TripBusSeatsTabProps> = ({ trip }) => {
                             )}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-lg bg-emerald-600 text-white p-1.5 hover:bg-emerald-700"
+                            className="rounded-xl bg-[#25D366] text-white p-2 hover:bg-[#1EBE5D] transition-colors shadow-2xs"
                             title="Falar no WhatsApp"
                           >
-                            <MessageCircle className="h-4 w-4" />
+                            <WhatsAppIcon className="h-4 w-4" />
                           </a>
                         )}
                       </div>

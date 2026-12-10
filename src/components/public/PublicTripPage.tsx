@@ -19,7 +19,6 @@ import {
   Bell,
   AlertTriangle,
   Copy,
-  MessageCircle,
   Sparkles,
   Phone,
   FileText,
@@ -28,6 +27,7 @@ import {
   ArrowDown,
   Armchair,
   Camera,
+  PackageCheck,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { PaymentMethod } from '../../types';
@@ -47,6 +47,8 @@ import { BusSeatMap } from '../bus/BusSeatMap';
 import { getTripSeatMapSummary, SeatDetail } from '../../lib/busSeats';
 import { TravelerAvatar } from '../common/TravelerAvatar';
 import { LocationSelector } from '../common/LocationSelector';
+import { RaonLogo } from '../common/RaonLogo';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 
 interface PublicTripPageProps {
   slug: string;
@@ -340,30 +342,31 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
     return buildWhatsAppLink(settings.whatsapp, msg);
   };
 
+  const scrollToSection = (sectionId: string) => {
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#F6F8FC] text-slate-800 pb-24 sm:pb-12">
-      {/* Top Header Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 px-4 sm:px-8 py-3.5 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-600 font-extrabold text-white text-base shadow-xs">
-              RS
-            </div>
-            <div>
-              <span className="text-sm font-bold text-slate-900 tracking-tight block leading-tight">
-                {settings.agencyName || 'Raon System'}
-              </span>
-              <span className="text-[10px] text-orange-600 font-semibold uppercase tracking-wider block">
-                Viagens & Turismo
-              </span>
-            </div>
+    <div className="min-h-screen bg-[#F4F8FF] text-slate-800 pb-24 sm:pb-12">
+      {/* Top Header Bar with Logo Colors & Section Tabs */}
+      <header className="sticky top-0 z-30 border-b border-blue-100/90 bg-white/95 backdrop-blur-md shadow-2xs">
+        <div className="h-[3px] w-full bg-gradient-to-r from-[#FF6B00] via-[#FFA800] to-[#0066FF]" />
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-8 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <RaonLogo size="sm" />
+            <span className="hidden sm:inline-block text-[10px] text-[#0066FF] font-extrabold uppercase tracking-wider border-l border-slate-200 pl-2.5">
+              Viagens & Turismo
+            </span>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Quick CTA button to jump directly to registration */}
             <button
               onClick={scrollToRegistration}
-              className="flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-orange-700 shadow-xs transition-transform active:scale-95"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FF6B00] to-[#FF9500] px-3.5 py-1.5 text-xs font-extrabold text-white hover:from-[#E55A00] hover:to-[#FF8800] shadow-xs transition-transform active:scale-95"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>Quero Viajar</span>
@@ -371,16 +374,16 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
 
             <button
               onClick={() => setPublicCheckinSlug(trip.slug)}
-              className="hidden sm:flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              className="hidden sm:flex min-h-[40px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/60 px-3 py-1.5 text-xs font-bold text-[#0066FF] hover:bg-blue-100 transition-colors"
             >
-              <Bus className="h-3.5 w-3.5 text-orange-600" />
+              <Bus className="h-3.5 w-3.5 text-[#0066FF]" />
               <span>Já sou Passageiro (CPF)</span>
             </button>
 
             {onBackToAdmin && (
               <button
                 onClick={onBackToAdmin}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span className="hidden md:inline">Painel Admin</span>
@@ -389,12 +392,63 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
 
             <button
               onClick={handleShare}
-              className="rounded-xl bg-slate-100 p-2 text-slate-600 hover:bg-slate-200 transition-colors"
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-slate-100 p-2 text-slate-700 hover:bg-blue-50 hover:text-[#0066FF] transition-colors"
               title="Compartilhar Link"
             >
               <Share2 className="h-4 w-4" />
             </button>
           </div>
+        </div>
+
+        {/* Top Navigation Tabs with Visible Icons */}
+        <div className="border-t border-slate-100 bg-slate-50/80">
+          <nav
+            aria-label="Navegação da viagem"
+            className="max-w-5xl mx-auto flex items-center gap-1.5 overflow-x-auto px-3 sm:px-8 py-1.5 scrollbar-none"
+          >
+            <button
+              type="button"
+              onClick={() => scrollToSection('sobre-viagem')}
+              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-white border border-slate-200/80 px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF] transition-colors whitespace-nowrap"
+            >
+              <Compass className="h-3.5 w-3.5 text-[#0066FF]" />
+              <span>Sobre</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('inclusos-viagem')}
+              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-white border border-slate-200/80 px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF] transition-colors whitespace-nowrap"
+            >
+              <PackageCheck className="h-3.5 w-3.5 text-[#0066FF]" />
+              <span>Inclusos</span>
+            </button>
+            {trip.itinerary && trip.itinerary.length > 0 && (
+              <button
+                type="button"
+                onClick={() => scrollToSection('roteiro-viagem')}
+                className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-white border border-slate-200/80 px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF] transition-colors whitespace-nowrap"
+              >
+                <Calendar className="h-3.5 w-3.5 text-[#0066FF]" />
+                <span>Roteiro</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPublicCheckinSlug(trip.slug)}
+              className="sm:hidden flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-blue-50 border border-blue-200 px-3 py-1.5 text-xs font-bold text-[#0066FF] whitespace-nowrap"
+            >
+              <Bus className="h-3.5 w-3.5 text-[#0066FF]" />
+              <span>Portal (CPF)</span>
+            </button>
+            <button
+              type="button"
+              onClick={scrollToRegistration}
+              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0066FF] to-[#0099FF] px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs whitespace-nowrap"
+            >
+              <Armchair className="h-3.5 w-3.5 text-white" />
+              <span>Reservar Vaga</span>
+            </button>
+          </nav>
         </div>
       </header>
 
@@ -575,9 +629,9 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
         )}
 
         {/* Description & Overview */}
-        <div className="rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-xs space-y-4">
+        <div id="sobre-viagem" className="scroll-mt-32 rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-xs space-y-4">
           <h2 className="text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Compass className="h-5 w-5 text-orange-600" />
+            <Compass className="h-5 w-5 text-[#0066FF]" />
             <span>Sobre este Roteiro</span>
           </h2>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed whitespace-pre-line">
@@ -586,7 +640,7 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
         </div>
 
         {/* Inclusions & Exclusions */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+        <div id="inclusos-viagem" className="scroll-mt-32 grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div className="rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-xs space-y-4">
             <div className="flex items-center gap-2 text-emerald-700">
               <CheckCircle2 className="h-5 w-5" />
@@ -620,9 +674,9 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
 
         {/* Day-by-Day Itinerary */}
         {trip.itinerary && trip.itinerary.length > 0 && (
-          <div className="rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-xs space-y-6">
+          <div id="roteiro-viagem" className="scroll-mt-32 rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-xs space-y-6">
             <h2 className="text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-orange-600" />
+              <Calendar className="h-5 w-5 text-[#0066FF]" />
               <span>Programação Dia a Dia</span>
             </h2>
 
@@ -673,10 +727,10 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
         {/* ============================================================ */}
         <div
           id="quero-viajar"
-          className="rounded-3xl border border-orange-200/90 bg-white p-6 sm:p-10 shadow-xl space-y-8 scroll-mt-20 relative overflow-hidden"
+          className="rounded-3xl border border-blue-200/90 bg-white p-5 sm:p-10 shadow-xl space-y-8 scroll-mt-32 relative overflow-hidden"
         >
           {/* Top highlight bar */}
-          <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-orange-600 via-amber-500 to-orange-500" />
+          <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-[#FF6B00] via-[#FFA800] to-[#0066FF]" />
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
             <div>
@@ -836,9 +890,9 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
                   href={getWhatsAppConfirmationUrl()}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full sm:w-auto flex-1 flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 px-6 py-3.5 text-xs sm:text-sm font-bold text-white shadow-md transition-transform active:scale-95"
+                  className="w-full sm:w-auto flex-1 flex items-center justify-center gap-2 rounded-2xl bg-[#25D366] hover:bg-[#1EBE5D] px-6 py-3.5 text-xs sm:text-sm font-bold text-white shadow-md transition-transform active:scale-95"
                 >
-                  <MessageCircle className="h-4 w-4" />
+                  <WhatsAppIcon className="h-4 w-4" />
                   <span>Falar no WhatsApp com a Agência</span>
                 </a>
 

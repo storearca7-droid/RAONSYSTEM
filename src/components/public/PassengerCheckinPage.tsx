@@ -12,7 +12,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
-  Share2,
   CreditCard,
   QrCode,
   Copy,
@@ -22,7 +21,6 @@ import {
   Luggage,
   Sparkles,
   ExternalLink,
-  MessageCircle,
   HelpCircle,
   UserCheck,
   Info,
@@ -30,6 +28,8 @@ import {
   Cake,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { RaonLogo } from '../common/RaonLogo';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 import {
   formatBRL,
   formatDateRangeBR,
@@ -301,46 +301,40 @@ export const PassengerCheckinPage: React.FC<PassengerCheckinPageProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#F6F8FC] text-slate-800 pb-20">
+    <div className="min-h-screen bg-[#F4F8FF] text-slate-800 pb-20">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 px-4 sm:px-8 py-3.5 backdrop-blur-md">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-600 font-extrabold text-white text-base shadow-xs">
-              RS
-            </div>
-            <div>
-              <span className="text-sm font-bold text-slate-900 tracking-tight block leading-tight">
-                {settings.agencyName || 'Raon System'}
-              </span>
-              <span className="text-[10px] text-orange-600 font-semibold uppercase tracking-wider block">
-                Portal Oficial do Viajante
-              </span>
-            </div>
+      <header className="sticky top-0 z-30 border-b border-blue-100/90 bg-white/95 backdrop-blur-md shadow-2xs">
+        <div className="h-[3px] w-full bg-gradient-to-r from-[#FF6B00] via-[#FFA800] to-[#0066FF]" />
+        <div className="max-w-4xl mx-auto px-3.5 sm:px-8 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <RaonLogo size="sm" />
+            <span className="hidden sm:inline-block text-[10px] text-[#0066FF] font-extrabold uppercase tracking-wider border-l border-slate-200 pl-2.5">
+              Portal do Viajante
+            </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={handleCopyPortalLink}
               title="Copiar link do portal"
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             >
-              {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-[#0066FF]" />}
               <span className="hidden sm:inline">{copiedLink ? 'Copiado!' : 'Copiar Link'}</span>
             </button>
 
             <button
               onClick={handleShareWhatsApp}
               title="Compartilhar no WhatsApp"
-              className="rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 p-2 hover:bg-emerald-100 transition-colors"
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-[#25D366] text-white p-2 hover:bg-[#1EBE5D] transition-colors shadow-2xs"
             >
-              <Share2 className="h-3.5 w-3.5" />
+              <WhatsAppIcon className="h-4 w-4" />
             </button>
 
             {onBackToTrip && (
               <button
                 onClick={onBackToTrip}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Página de Vendas</span>
@@ -350,13 +344,59 @@ export const PassengerCheckinPage: React.FC<PassengerCheckinPageProps> = ({
             {onBackToAdmin && (
               <button
                 onClick={onBackToAdmin}
-                className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                className="min-h-[40px] rounded-xl bg-[#071936] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0B234A]"
               >
                 Painel Admin
               </button>
             )}
           </div>
         </div>
+
+        {/* Sticky Top Portal Tabs when Logged In */}
+        {searchedTraveler && searchedReg && (
+          <div className="border-t border-slate-100 bg-slate-50/90">
+            <nav
+              aria-label="Abas do Portal do Viajante"
+              className="max-w-4xl mx-auto flex items-center gap-1.5 overflow-x-auto px-3.5 sm:px-8 py-2 scrollbar-none"
+            >
+              {[
+                { id: 'presence', label: 'Embarque', icon: Bus },
+                {
+                  id: 'financial',
+                  label: isPaidInFull ? 'Pagamento (OK)' : `Financeiro (${formatBRL(remainingBalance)})`,
+                  icon: CreditCard,
+                  alert: !isPaidInFull,
+                },
+                { id: 'schedule', label: 'Horários', icon: Clock },
+                { id: 'itinerary', label: 'Roteiro', icon: Calendar },
+                { id: 'notices', label: `Avisos (${trip.notices?.length || 0})`, icon: AlertTriangle },
+                ...(travelerGroup ? [{ id: 'groups', label: 'Acompanhantes', icon: Users }] : []),
+                { id: 'packing', label: 'Inclusos', icon: Luggage },
+              ].map(tab => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id as PortalTab)}
+                    className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all whitespace-nowrap ${
+                      isActive
+                        ? 'bg-gradient-to-r from-[#0066FF] to-[#0099FF] text-white shadow-xs'
+                        : 'bg-white border border-slate-200/80 text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF]'
+                    }`}
+                  >
+                    <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-[#0066FF]'}`} />
+                    <span>{tab.label}</span>
+                    {tab.alert && (
+                      <span className="h-2 w-2 rounded-full bg-[#FF6B00]" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        )}
       </header>
 
       {/* Main Container */}
@@ -834,21 +874,22 @@ export const PassengerCheckinPage: React.FC<PassengerCheckinPageProps> = ({
                     { id: 'packing', label: 'O que Levar & Inclusos', icon: Luggage },
                   ].map(tab => {
                     const Icon = tab.icon;
+                    const isActive = activeTab === tab.id;
                     return (
                       <button
                         key={tab.id}
                         type="button"
                         onClick={() => setActiveTab(tab.id as PortalTab)}
-                        className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all whitespace-nowrap ${
-                          activeTab === tab.id
-                            ? 'bg-orange-600 text-white shadow-xs'
-                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        className={`flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all whitespace-nowrap ${
+                          isActive
+                            ? 'bg-gradient-to-r from-[#0066FF] to-[#0099FF] text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-[#0066FF]'
                         }`}
                       >
-                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-[#0066FF]'}`} />
                         <span>{tab.label}</span>
                         {tab.alert && (
-                          <span className="h-2 w-2 rounded-full bg-amber-400" />
+                          <span className="h-2 w-2 rounded-full bg-[#FF6B00]" />
                         )}
                       </button>
                     );
@@ -1164,9 +1205,9 @@ export const PassengerCheckinPage: React.FC<PassengerCheckinPageProps> = ({
                         )}
                         target="_blank"
                         rel="noreferrer"
-                        className="w-full flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 py-3 px-4 text-xs sm:text-sm font-bold text-white shadow-sm transition-all"
+                        className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[#25D366] hover:bg-[#1EBE5D] py-3 px-4 text-xs sm:text-sm font-bold text-white shadow-sm transition-all"
                       >
-                        <MessageCircle className="h-4 w-4" />
+                        <WhatsAppIcon className="h-4 w-4" />
                         <span>Enviar Comprovante pelo WhatsApp da Agência</span>
                       </a>
                     </div>
@@ -1655,9 +1696,9 @@ export const PassengerCheckinPage: React.FC<PassengerCheckinPageProps> = ({
             )}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-2 font-bold text-emerald-600 hover:text-emerald-700 text-xs sm:text-sm bg-emerald-50 border border-emerald-200 px-4 py-2 rounded-xl"
+            className="inline-flex items-center gap-2 font-bold text-white bg-[#25D366] hover:bg-[#1EBE5D] text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-xs transition-colors"
           >
-            <MessageCircle className="h-4 w-4" />
+            <WhatsAppIcon className="h-4 w-4" />
             <span>Falar com o Responsável no WhatsApp ({settings.whatsapp})</span>
           </a>
         </div>

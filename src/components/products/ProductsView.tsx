@@ -6,7 +6,6 @@ import {
   Filter,
   Check,
   AlertCircle,
-  MessageCircle,
   X,
   Tag,
   Package,
@@ -22,6 +21,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { WhatsAppIcon } from '../common/WhatsAppIcon';
 import { Product, ProductCategory } from '../../types';
 import { formatBRL, formatCPF, buildWhatsAppLink } from '../../lib/utils';
 
@@ -323,7 +323,7 @@ export const ProductsView: React.FC = () => {
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
           <div className="flex items-center gap-2 text-slate-400 text-xs font-semibold uppercase tracking-wider">
-            <MessageCircle className="h-4 w-4 text-emerald-600" />
+            <WhatsAppIcon variant="brand" className="h-4 w-4" />
             <span>WhatsApp da Loja</span>
           </div>
           <div className="mt-2 text-sm sm:text-base font-black text-slate-800 truncate">
@@ -586,9 +586,9 @@ export const ProductsView: React.FC = () => {
                     href={purchaseSuccess.whatsappUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 py-3.5 px-4 font-bold text-white text-sm shadow-md transition-all"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#25D366] hover:bg-[#1EBE5D] py-3.5 px-4 font-bold text-white text-sm shadow-md transition-all"
                   >
-                    <MessageCircle className="h-4 w-4" />
+                    <WhatsAppIcon className="h-4 w-4" />
                     <span>Abrir Conversa no WhatsApp</span>
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
@@ -727,8 +727,8 @@ export const ProductsView: React.FC = () => {
                 )}
 
                 {/* Info Note */}
-                <div className="rounded-xl bg-orange-50/70 border border-orange-200/80 p-3 text-[11px] text-orange-950 flex items-start gap-2">
-                  <MessageCircle className="h-4 w-4 text-orange-600 shrink-0 mt-0.5" />
+                <div className="rounded-xl bg-blue-50/70 border border-blue-200/80 p-3 text-[11px] text-slate-800 flex items-start gap-2">
+                  <WhatsAppIcon variant="brand" className="h-4 w-4 mt-0.5" />
                   <span>
                     Ao confirmar, você será redirecionado para conversar diretamente com a equipe da <strong>Raon System</strong> no WhatsApp para envio da chave PIX e confirmação da reserva do item.
                   </span>
@@ -745,9 +745,9 @@ export const ProductsView: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-6 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md transition-all active:scale-95"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] px-6 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md transition-all active:scale-95"
                   >
-                    <MessageCircle className="h-4 w-4" />
+                    <WhatsAppIcon className="h-4 w-4" />
                     <span>Finalizar Compra via WhatsApp</span>
                   </button>
                 </div>
