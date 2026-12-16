@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import https from 'node:https';
 import path from 'node:path';
 
 // Netlify Functions v2 Web Standard handler covering all /api/saas/* endpoints
@@ -69,12 +70,102 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
+function normalizeMercadoPagoToken(raw: string | undefined): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  cleaned = cleaned.replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, '').trim();
+  cleaned = cleaned.replace(/^Bearer\s+/i, '').trim();
+  cleaned = cleaned.replace(/[\s\r\n\t\x00-\x1f\x7f-\uffff]/g, '');
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function getMercadoPagoToken(): string | null {
-  const token =
-    process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim() ||
-    process.env.MP_ACCESS_TOKEN?.trim() ||
-    process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
-  return token && token.length > 0 ? token : null;
+  return (
+    normalizeMercadoPagoToken(process.env.MERCADO_PAGO_ACCESS_TOKEN) ||
+    normalizeMercadoPagoToken(process.env.MP_ACCESS_TOKEN) ||
+    normalizeMercadoPagoToken(process.env.MERCADOPAGO_ACCESS_TOKEN)
+  );
+}
+
+async function mpHttpsRequest(
+  urlStr: string,
+  method: 'GET' | 'POST',
+  token: string,
+  bodyObj?: unknown,
+  extraHeaders?: Record<string, string>
+): Promise<{ status: number; ok: boolean; data: any }> {
+  const payload = bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined;
+  const parsedUrl = new URL(urlStr);
+
+  const attempt = () =>
+    new Promise<{ status: number; ok: boolean; data: any }>((resolve, reject) => {
+      const headers: Record<string, string | number> = {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        'User-Agent': 'RaonSystem-SaaS/1.0',
+        ...(extraHeaders || {}),
+      };
+      if (payload !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        headers['Content-Length'] = Buffer.byteLength(payload, 'utf8');
+      }
+
+      const req = https.request(
+        {
+          hostname: parsedUrl.hostname,
+          port: 443,
+          path: parsedUrl.pathname + parsedUrl.search,
+          method,
+          headers,
+          family: 4,
+          timeout: 15000,
+        },
+        res => {
+          const chunks: Buffer[] = [];
+          res.on('data', c => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+          res.on('end', () => {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            let data: any = {};
+            try {
+              data = raw ? JSON.parse(raw) : {};
+            } catch {
+              data = { raw };
+            }
+            const status = res.statusCode || 500;
+            resolve({ status, ok: status >= 200 && status < 300, data });
+          });
+        }
+      );
+
+      req.on('timeout', () => {
+        req.destroy(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }));
+      });
+      req.on('error', reject);
+      if (payload !== undefined) {
+        req.write(payload);
+      }
+      req.end();
+    });
+
+  try {
+    return await attempt();
+  } catch (err: any) {
+    if (err?.code === 'ECONNRESET' || err?.code === 'ETIMEDOUT') {
+      return await attempt();
+    }
+    throw err;
+  }
+}
+
+function formatSafeNetworkError(err: unknown, baseMessage: string): string {
+  const rawCode =
+    typeof (err as any)?.code === 'string'
+      ? (err as any).code
+      : typeof (err as any)?.message === 'string'
+      ? (err as any).message
+      : '';
+  const safeCode = rawCode.replace(/APP_USR-[^\s]+|Bearer\s+[^\s]+/gi, '[token]').slice(0, 48);
+  return safeCode ? `${baseMessage} (${safeCode})` : `${baseMessage} Tente novamente.`;
 }
 
 function sanitizeText(value: unknown, maxLen: number): string {
@@ -272,14 +363,11 @@ export default async function handler(req: Request): Promise<Response> {
     const idempotencyKey = crypto.randomUUID();
 
     try {
-      const mpResponse = await fetch('https://api.mercadopago.com/v1/payments', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          'X-Idempotency-Key': idempotencyKey,
-        },
-        body: JSON.stringify({
+      const mpResponse = await mpHttpsRequest(
+        'https://api.mercadopago.com/v1/payments',
+        'POST',
+        token,
+        {
           transaction_amount: Number(rawAmount.toFixed(2)),
           description: `Raon System SaaS — ${planName}`,
           payment_method_id: 'pix',
@@ -289,10 +377,11 @@ export default async function handler(req: Request): Promise<Response> {
             first_name: firstName,
             last_name: lastName,
           },
-        }),
-      });
+        },
+        { 'X-Idempotency-Key': idempotencyKey }
+      );
 
-      const data: any = await mpResponse.json().catch(() => ({}));
+      const data = mpResponse.data || {};
       if (!mpResponse.ok) {
         const apiMsg =
           typeof data?.message === 'string'
@@ -320,9 +409,9 @@ export default async function handler(req: Request): Promise<Response> {
             : '',
         expiresAt: typeof data.date_of_expiration === 'string' ? data.date_of_expiration : '',
       });
-    } catch {
+    } catch (err) {
       return jsonResponse(
-        { message: 'Erro de comunicação com a API do Mercado Pago. Tente novamente.' },
+        { message: formatSafeNetworkError(err, 'Erro de comunicação com a API do Mercado Pago.') },
         502
       );
     }
@@ -344,11 +433,12 @@ export default async function handler(req: Request): Promise<Response> {
     }
 
     try {
-      const mpResponse = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data: any = await mpResponse.json().catch(() => ({}));
+      const mpResponse = await mpHttpsRequest(
+        `https://api.mercadopago.com/v1/payments/${paymentId}`,
+        'GET',
+        token
+      );
+      const data = mpResponse.data || {};
       if (!mpResponse.ok) {
         return jsonResponse(
           { message: 'Pagamento não localizado no Mercado Pago.' },
@@ -367,8 +457,11 @@ export default async function handler(req: Request): Promise<Response> {
         paymentTypeId: String(data.payment_type_id || ''),
         ticketUrl: typeof extUrl === 'string' && extUrl.startsWith('https://') ? extUrl : '',
       });
-    } catch {
-      return jsonResponse({ message: 'Erro ao consultar status no Mercado Pago.' }, 502);
+    } catch (err) {
+      return jsonResponse(
+        { message: formatSafeNetworkError(err, 'Erro ao consultar status no Mercado Pago.') },
+        502
+      );
     }
   }
 
@@ -391,11 +484,8 @@ export default async function handler(req: Request): Promise<Response> {
       const searchUrl = `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(
         externalRef
       )}&sort=date_created&criteria=desc&limit=5`;
-      const mpResponse = await fetch(searchUrl, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data: any = await mpResponse.json().catch(() => ({}));
+      const mpResponse = await mpHttpsRequest(searchUrl, 'GET', token);
+      const data = mpResponse.data || {};
       if (!mpResponse.ok) {
         return jsonResponse({ message: 'Não foi possível consultar o pagamento no Mercado Pago.' }, 502);
       }
@@ -418,8 +508,11 @@ export default async function handler(req: Request): Promise<Response> {
         paymentTypeId: String(latest.payment_type_id || ''),
         ticketUrl: typeof extUrl === 'string' && extUrl.startsWith('https://') ? extUrl : '',
       });
-    } catch {
-      return jsonResponse({ message: 'Erro ao verificar referência no Mercado Pago.' }, 502);
+    } catch (err) {
+      return jsonResponse(
+        { message: formatSafeNetworkError(err, 'Erro ao verificar referência no Mercado Pago.') },
+        502
+      );
     }
   }
 
@@ -462,13 +555,11 @@ export default async function handler(req: Request): Promise<Response> {
         : undefined;
 
     try {
-      const mpResponse = await fetch('https://api.mercadopago.com/checkout/preferences', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+      const mpResponse = await mpHttpsRequest(
+        'https://api.mercadopago.com/checkout/preferences',
+        'POST',
+        token,
+        {
           items: [
             {
               id: planId,
@@ -496,10 +587,10 @@ export default async function handler(req: Request): Promise<Response> {
             failure: `${baseUrl}/?assinar=1&mp_status=failure&mp_ref=${encodeURIComponent(externalRef)}`,
           },
           auto_return: baseUrl.startsWith('https://') ? 'approved' : undefined,
-        }),
-      });
+        }
+      );
 
-      const data: any = await mpResponse.json().catch(() => ({}));
+      const data = mpResponse.data || {};
       if (!mpResponse.ok || !data?.init_point) {
         return jsonResponse(
           {
@@ -522,8 +613,11 @@ export default async function handler(req: Request): Promise<Response> {
         initPoint,
         externalReference: externalRef,
       });
-    } catch {
-      return jsonResponse({ message: 'Erro ao gerar checkout Mercado Pago.' }, 502);
+    } catch (err) {
+      return jsonResponse(
+        { message: formatSafeNetworkError(err, 'Erro ao gerar checkout Mercado Pago.') },
+        502
+      );
     }
   }
 
