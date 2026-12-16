@@ -12,6 +12,14 @@ import {
   Bus,
   Cake,
   Sparkles,
+  Building2,
+  QrCode,
+  CreditCard,
+  FileText,
+  Crown,
+  Rocket,
+  Layers,
+  Bell,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { WhatsAppIcon } from '../common/WhatsAppIcon';
@@ -34,8 +42,40 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal }) => {
-  const { trips, registrations, payments, expenses, travelers, settings, canAccessFinancial, setSelectedTripId, setActiveMenu, setPublicTripSlug, setPublicCheckinSlug } = useApp();
+  const {
+    trips,
+    registrations,
+    payments,
+    expenses,
+    travelers,
+    canAccessFinancial,
+    isRaonAdmin,
+    agencies,
+    unreadNotificationsCount,
+    openSaasClientsWithFilter,
+    setSelectedTripId,
+    setActiveMenu,
+    setPublicTripSlug,
+    setPublicCheckinSlug,
+  } = useApp();
   const [copiedTripId, setCopiedTripId] = useState<string | null>(null);
+
+  // SaaS Breakdown Metrics for Raon Admin
+  const saasMetrics = {
+    total: agencies.length,
+    active: agencies.filter(a => a.subscriptionStatus === 'active').length,
+    pending: agencies.filter(a => a.subscriptionStatus === 'pending_payment').length,
+    paidPix: agencies.filter(
+      a => a.subscriptionStatus === 'active' && (a.paymentMethod || 'Pix') === 'Pix'
+    ).length,
+    paidCard: agencies.filter(
+      a => a.subscriptionStatus === 'active' && a.paymentMethod === 'Cartão de Crédito'
+    ).length,
+    boleto: agencies.filter(a => a.paymentMethod === 'Boleto').length,
+    planNoSetup: agencies.filter(a => a.planId === 'mensal_sem_implantacao').length,
+    planWithSetup: agencies.filter(a => a.planId === 'mensal_com_implantacao').length,
+    planCustomApp: agencies.filter(a => a.planId === 'vitalicio_personalizado').length,
+  };
 
   // Birthday metrics for immediate notifications & upcoming alerts
   const enrichedTravelers = enrichAndSortTravelersByBirthday(travelers);
@@ -106,6 +146,182 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
 
   return (
     <div className="space-y-8 pb-12">
+      {/* 👑 RAON ADMIN SAAS CLIENTS OVERVIEW ON DASHBOARD */}
+      {isRaonAdmin && (
+        <section className="rounded-3xl bg-gradient-to-br from-[#071936] via-[#0B234A] to-[#0042A6] p-5 sm:p-7 text-white shadow-lg space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#FFA800]">
+                <Building2 className="h-4 w-4" />
+                Painel Clientes SaaS · Visão Geral
+              </span>
+              <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+                Clientes SaaS por Pagamento e Plano
+              </h2>
+              <p className="text-xs text-sky-100/80">
+                Clique em qualquer indicador abaixo para abrir a aba <strong>Clientes SaaS</strong> já filtrada.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({})}
+              className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF6B00] to-[#FF9500] px-4 py-2 text-xs font-extrabold text-white shadow-md hover:from-[#E55A00] hover:to-[#FF8500] transition-all"
+            >
+              <Building2 className="h-4 w-4" />
+              <span>Abrir Clientes SaaS ({saasMetrics.total})</span>
+              {unreadNotificationsCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-[#FF6B00]">
+                  <Bell className="h-3 w-3" />
+                  {unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* Payment & Status Breakdown */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({})}
+              className="text-left rounded-2xl border border-white/15 bg-white/10 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sky-200 block">
+                Total Clientes
+              </span>
+              <p className="text-2xl font-black text-white tabular-nums mt-1">{saasMetrics.total}</p>
+              <span className="text-[10px] text-sky-200/80">Todas as contas</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({ status: 'active' })}
+              className="text-left rounded-2xl border border-emerald-400/30 bg-emerald-500/15 p-3.5 hover:bg-emerald-500/25 transition-colors"
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">
+                Pagos / Ativos
+              </span>
+              <p className="text-2xl font-black text-emerald-300 tabular-nums mt-1">
+                {saasMetrics.active}
+              </p>
+              <span className="text-[10px] text-emerald-100/80">Acesso liberado</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({ status: 'pending_payment' })}
+              className="text-left rounded-2xl border border-amber-400/30 bg-amber-500/15 p-3.5 hover:bg-amber-500/25 transition-colors"
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-200 block">
+                Aguardando
+              </span>
+              <p className="text-2xl font-black text-[#FFA800] tabular-nums mt-1">
+                {saasMetrics.pending}
+              </p>
+              <span className="text-[10px] text-amber-100/80">Boleto / pendente</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({ status: 'active', paymentMethod: 'Pix' })}
+              className="text-left rounded-2xl border border-white/15 bg-white/10 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-200">
+                <QrCode className="h-3 w-3" /> Pagaram Pix
+              </span>
+              <p className="text-2xl font-black text-white tabular-nums mt-1">
+                {saasMetrics.paidPix}
+              </p>
+              <span className="text-[10px] text-sky-200/80">Pix aprovado</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                openSaasClientsWithFilter({ status: 'active', paymentMethod: 'Cartão de Crédito' })
+              }
+              className="text-left rounded-2xl border border-white/15 bg-white/10 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-200">
+                <CreditCard className="h-3 w-3" /> Pagaram Cartão
+              </span>
+              <p className="text-2xl font-black text-white tabular-nums mt-1">
+                {saasMetrics.paidCard}
+              </p>
+              <span className="text-[10px] text-sky-200/80">Cartão aprovado</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({ paymentMethod: 'Boleto' })}
+              className="text-left rounded-2xl border border-white/15 bg-white/10 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                <FileText className="h-3 w-3" /> Boleto
+              </span>
+              <p className="text-2xl font-black text-white tabular-nums mt-1">
+                {saasMetrics.boleto}
+              </p>
+              <span className="text-[10px] text-sky-200/80">Boletos emitidos</span>
+            </button>
+          </div>
+
+          {/* Plans Breakdown */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({ planId: 'mensal_sem_implantacao' })}
+              className="flex items-center justify-between rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-left hover:bg-white/15 transition-colors"
+            >
+              <div>
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-sky-200">
+                  <Layers className="h-3.5 w-3.5 text-[#FFA800]" />
+                  Plano Sem Implantação
+                </span>
+                <span className="text-[10px] text-sky-200/75">Autogestão sem loja/mapa</span>
+              </div>
+              <span className="text-2xl font-black text-white tabular-nums">
+                {saasMetrics.planNoSetup}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({ planId: 'mensal_com_implantacao' })}
+              className="flex items-center justify-between rounded-2xl border border-[#FF6B00]/50 bg-[#FF6B00]/20 px-4 py-3 text-left hover:bg-[#FF6B00]/30 transition-colors"
+            >
+              <div>
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#FFA800]">
+                  <Rocket className="h-3.5 w-3.5" />
+                  Plano Com Implantação
+                </span>
+                <span className="text-[10px] text-sky-100/80">Mensal completo c/ suporte</span>
+              </div>
+              <span className="text-2xl font-black text-white tabular-nums">
+                {saasMetrics.planWithSetup}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSaasClientsWithFilter({ planId: 'vitalicio_personalizado' })}
+              className="flex items-center justify-between rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-3 text-left hover:bg-emerald-500/25 transition-colors"
+            >
+              <div>
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-200">
+                  <Crown className="h-3.5 w-3.5 text-emerald-300" />
+                  Aplicativo Próprio Personalizado
+                </span>
+                <span className="text-[10px] text-emerald-100/80">Vitalício exclusivo</span>
+              </div>
+              <span className="text-2xl font-black text-emerald-300 tabular-nums">
+                {saasMetrics.planCustomApp}
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* 🎂 FESTIVE TODAY BIRTHDAY BANNER */}
       {birthdaysToday.length > 0 && (
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border-2 border-[#FF6B00] bg-gradient-to-r from-orange-50 via-amber-50 to-sky-50 p-4 text-orange-950 shadow-sm">

@@ -70,6 +70,12 @@ export type ActiveMenu =
   | 'coordinators'
   | 'settings';
 
+export interface SaasFilterPreset {
+  status?: 'all' | SubscriptionStatus;
+  paymentMethod?: string;
+  planId?: string;
+}
+
 interface AppContextType {
   // Navigation & Public Views
   activeMenu: ActiveMenu;
@@ -91,6 +97,9 @@ interface AppContextType {
   agencies: AgencyAccount[];
   viewingAgencyId: string;
   selectAgencyForAdmin: (agencyId: string, targetMenu?: ActiveMenu) => void;
+  saasFilterPreset: SaasFilterPreset;
+  setSaasFilterPreset: (preset: SaasFilterPreset) => void;
+  openSaasClientsWithFilter: (preset?: SaasFilterPreset) => void;
   getAgencyStats: (agencyId: string) => {
     tripsCount: number;
     publishedTripsCount: number;
@@ -147,7 +156,13 @@ interface AppContextType {
     identifier?: string,
     password?: string,
     mode?: 'admin' | 'coordinator'
-  ) => Promise<{ success: boolean; message?: string; needsPayment?: boolean; pendingAgency?: AgencyAccount }>;
+  ) => Promise<{
+    success: boolean;
+    message?: string;
+    needsPayment?: boolean;
+    needsSetup?: boolean;
+    pendingAgency?: AgencyAccount;
+  }>;
   logout: () => void;
 
   // Coordinators (Admin Geral da Agência ou Raon Admin)
@@ -467,7 +482,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveMenuState(menu);
   };
 
-  // Raon Admin master password hash (null until first-run setup or password claim)
+  // Raon Admin master password hash (null until first-run setup or server env var)
   const [raonAdminPasswordHash, setRaonAdminPasswordHash] = useState<string | null>(() => {
     try {
       return localStorage.getItem(RAON_ADMIN_PWD_KEY) || null;
@@ -475,6 +490,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return null;
     }
   });
+  const [serverHasRaonAdminPwd, setServerHasRaonAdminPwd] = useState<boolean>(false);
+  const [, setRaonSessionToken] = useState<string | null>(null);
+  const [saasFilterPreset, setSaasFilterPreset] = useState<SaasFilterPreset>({
+    status: 'all',
+    paymentMethod: 'all',
+    planId: 'all',
+  });
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/saas/admin-auth-status')
+      .then(async res => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) return null;
+        return res.json();
+      })
+      .then(data => {
+        if (active && data?.configured) {
+          setServerHasRaonAdminPwd(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // SaaS Config (editable by Raon Admin) — auto-migrate v1/v2/v3 saved config to v4
   const [saasConfig, setSaasConfig] = useState<SaaSPlatformConfig>(() => {
@@ -845,6 +886,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const openSaasClientsWithFilter = (preset: SaasFilterPreset = {}) => {
+    if (!isRaonAdmin) return;
+    setSaasFilterPreset({
+      status: preset.status || 'all',
+      paymentMethod: preset.paymentMethod || 'all',
+      planId: preset.planId || 'all',
+    });
+    setSelectedTripId(null);
+    setActiveMenuState('saas_agencies');
+  };
+
   const getAgencyStats = (agencyId: string) => {
     const ws = workspacesByAgencyId[agencyId];
     if (!ws) {
@@ -880,6 +932,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const hashed = await hashSecret(clean);
     localStorage.setItem(RAON_ADMIN_PWD_KEY, hashed);
     setRaonAdminPasswordHash(hashed);
+
+    try {
+      const res = await fetch('/api/saas/admin-claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: clean }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = await res.json().catch(() => null);
+        if (data?.ok) {
+          setServerHasRaonAdminPwd(true);
+          if (data.token) setRaonSessionToken(data.token);
+        }
+      }
+    } catch {}
+
     return { success: true, message: 'Senha mestra do Raon Admin configurada com segurança!' };
   };
 
@@ -1272,7 +1341,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     identifier?: string,
     password?: string,
     mode?: 'admin' | 'coordinator'
-  ): Promise<{ success: boolean; message?: string; needsPayment?: boolean; pendingAgency?: AgencyAccount }> => {
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    needsPayment?: boolean;
+    needsSetup?: boolean;
+    pendingAgency?: AgencyAccount;
+  }> => {
     const rawId = (identifier || '').trim();
     const rawPass = (password || '').trim();
     const cleanCpf = rawId.replace(/\D/g, '');
@@ -1364,18 +1439,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // 2. Raon Admin Master Login (somosraon@gmail.com)
     const normalizedEmail = rawId.toLowerCase();
     if (normalizedEmail === INITIAL_USER.email?.toLowerCase()) {
-      if (!raonAdminPasswordHash) {
-        return {
-          success: false,
-          message: 'Primeiro acesso do Raon Admin: defina sua senha mestra logo abaixo antes de entrar.',
-        };
+      let serverHandled = false;
+      let serverNeedsSetup = false;
+
+      try {
+        const res = await fetch('/api/saas/admin-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: normalizedEmail, password: rawPass }),
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const data = await res.json().catch(() => null);
+          if (data?.ok) {
+            serverHandled = true;
+            setServerHasRaonAdminPwd(true);
+            if (data.token) setRaonSessionToken(data.token);
+            const attemptHash = await hashSecret(rawPass);
+            localStorage.setItem(RAON_ADMIN_PWD_KEY, attemptHash);
+            setRaonAdminPasswordHash(attemptHash);
+          } else if (data?.needsSetup) {
+            serverNeedsSetup = true;
+          } else if (res.status === 401) {
+            return {
+              success: false,
+              message: data?.message || 'Senha incorreta para o Raon Admin.',
+            };
+          }
+        }
+      } catch {
+        // fallback to local hash verification when offline/static
       }
-      const attemptHash = await hashSecret(rawPass);
-      if (attemptHash !== raonAdminPasswordHash) {
-        return {
-          success: false,
-          message: 'Senha incorreta para o Raon Admin.',
-        };
+
+      if (!serverHandled) {
+        if (!raonAdminPasswordHash) {
+          return {
+            success: false,
+            needsSetup: true,
+            message: serverNeedsSetup
+              ? 'Primeiro acesso do Raon Admin: confirme abaixo a sua senha mestra para ativar o painel.'
+              : 'Primeiro acesso do Raon Admin: defina sua senha mestra logo abaixo antes de entrar.',
+          };
+        }
+        const attemptHash = await hashSecret(rawPass);
+        if (attemptHash !== raonAdminPasswordHash) {
+          return {
+            success: false,
+            message: 'Senha incorreta para o Raon Admin.',
+          };
+        }
       }
 
       const raonAdminUser: UserProfile = {
@@ -1388,6 +1500,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveMenuState('saas_agencies');
       setSelectedTripId(null);
       localStorage.setItem(SAAS_SESSION_KEY, JSON.stringify(raonAdminUser));
+      refreshSaasAdminFeed();
       return { success: true };
     }
 
@@ -1529,6 +1642,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     }
     setCurrentUser(null);
+    setRaonSessionToken(null);
     setAuthScreen('login');
     setActiveMenuState('dashboard');
     setSelectedTripId(null);
@@ -3032,6 +3146,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         agencies,
         viewingAgencyId,
         selectAgencyForAdmin,
+        saasFilterPreset,
+        setSaasFilterPreset,
+        openSaasClientsWithFilter,
         getAgencyStats,
         planCapabilities,
         saasNotifications,
@@ -3040,7 +3157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         markSaasNotificationsRead,
         saasConfig,
         updateSaasConfig,
-        hasRaonAdminPassword: !!raonAdminPasswordHash,
+        hasRaonAdminPassword: serverHasRaonAdminPwd || !!raonAdminPasswordHash,
         setupRaonAdminPassword,
         resetPasswordByEmail,
         registerSaaSAgency,

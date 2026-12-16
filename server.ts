@@ -12,8 +12,48 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 
 function getMercadoPagoToken(): string | null {
-  const token = process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim();
+  const token =
+    process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim() ||
+    process.env.MP_ACCESS_TOKEN?.trim() ||
+    process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
   return token && token.length > 0 ? token : null;
+}
+
+const SERVER_SESSION_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordScrypt(password: string, stored: string): boolean {
+  const parts = stored.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, hexHash] = parts;
+  if (!salt || !hexHash) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const storedBuf = Buffer.from(hexHash, 'hex');
+  if (derived.length !== storedBuf.length) return false;
+  return crypto.timingSafeEqual(derived, storedBuf);
+}
+
+function timingSafeStringMatch(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function signAdminSessionToken(email: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ email, role: 'raon_admin', exp: Date.now() + 1000 * 60 * 60 * 24 })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SERVER_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
 }
 
 function resolveSafeBaseUrl(req: Request): string {
@@ -41,7 +81,80 @@ function isValidEmail(email: string): boolean {
 // Health & Mercado Pago status (never exposes secret values or prefixes)
 app.get('/api/saas/mercadopago/status', (_req: Request, res: Response) => {
   const configured = Boolean(getMercadoPagoToken());
-  res.json({ configured });
+  res.json({ configured, runtime: 'node' });
+});
+
+app.get('/api/saas/admin-auth-status', (_req: Request, res: Response) => {
+  const envPass = process.env.RAON_ADMIN_PASSWORD?.trim();
+  const db = readSaasDb();
+  res.json({
+    configured: Boolean(envPass || db.raonAdminCredentialHash),
+    source: envPass ? 'env' : db.raonAdminCredentialHash ? 'claimed' : 'unset',
+  });
+});
+
+app.post('/api/saas/admin-login', (req: Request, res: Response) => {
+  const email = sanitizeText(req.body?.email, 160).toLowerCase();
+  const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+  if (email !== 'somosraon@gmail.com') {
+    res.status(401).json({ ok: false, message: 'E-mail de administrador inválido.' });
+    return;
+  }
+
+  const envPass = process.env.RAON_ADMIN_PASSWORD?.trim();
+  if (envPass) {
+    if (!password || !timingSafeStringMatch(password, envPass)) {
+      res.status(401).json({ ok: false, message: 'Senha incorreta para o Raon Admin.' });
+      return;
+    }
+    res.json({ ok: true, token: signAdminSessionToken(email) });
+    return;
+  }
+
+  const db = readSaasDb();
+  if (!db.raonAdminCredentialHash) {
+    res.json({
+      ok: false,
+      needsSetup: true,
+      message: 'Senha mestra ainda não configurada.',
+    });
+    return;
+  }
+
+  if (!password || !verifyPasswordScrypt(password, db.raonAdminCredentialHash)) {
+    res.status(401).json({ ok: false, message: 'Senha incorreta para o Raon Admin.' });
+    return;
+  }
+
+  res.json({ ok: true, token: signAdminSessionToken(email) });
+});
+
+app.post('/api/saas/admin-claim', (req: Request, res: Response) => {
+  const envPass = process.env.RAON_ADMIN_PASSWORD?.trim();
+  if (envPass) {
+    res.status(409).json({
+      ok: false,
+      message: 'A senha mestra já está configurada via variável de ambiente.',
+    });
+    return;
+  }
+  const db = readSaasDb();
+  if (db.raonAdminCredentialHash) {
+    res.status(409).json({
+      ok: false,
+      message: 'A senha mestra já foi configurada anteriormente.',
+    });
+    return;
+  }
+  const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+  if (password.length < 4) {
+    res.status(400).json({ ok: false, message: 'A senha deve ter pelo menos 4 caracteres.' });
+    return;
+  }
+  db.raonAdminCredentialHash = hashPasswordScrypt(password);
+  writeSaasDb(db);
+  res.json({ ok: true, token: signAdminSessionToken('somosraon@gmail.com') });
 });
 
 // Create real Pix charge on Mercado Pago for SaaS agency subscription
@@ -407,6 +520,7 @@ interface ServerSaaSNotification {
 interface ServerSaaSDb {
   agencies: ServerSaaSAgency[];
   notifications: ServerSaaSNotification[];
+  raonAdminCredentialHash?: string;
 }
 
 function readSaasDb(): ServerSaaSDb {
@@ -417,6 +531,10 @@ function readSaasDb(): ServerSaaSDb {
       return {
         agencies: Array.isArray(parsed?.agencies) ? parsed.agencies : [],
         notifications: Array.isArray(parsed?.notifications) ? parsed.notifications : [],
+        raonAdminCredentialHash:
+          typeof parsed?.raonAdminCredentialHash === 'string'
+            ? parsed.raonAdminCredentialHash
+            : undefined,
       };
     }
   } catch {

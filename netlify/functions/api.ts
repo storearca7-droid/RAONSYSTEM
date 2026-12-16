@@ -1,0 +1,692 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Netlify Functions v2 Web Standard handler covering all /api/saas/* endpoints
+const SAAS_DB_PATH = path.resolve('/tmp', '.raon-saas-db.json');
+
+const SESSION_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+interface ServerSaaSAgency {
+  id: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  agencyName: string;
+  documentType: 'CNPJ' | 'CPF';
+  documentNumber: string;
+  contactEmail: string;
+  contactPhone: string;
+  city: string;
+  state: string;
+  address?: string;
+  addressNumber?: string;
+  hasCompletedOnboarding: boolean;
+  subscriptionStatus: 'active' | 'pending_payment' | 'suspended';
+  planId: string;
+  planName: string;
+  planAmount: number;
+  paymentMethod: string;
+  mercadoPagoPaymentId?: string;
+  paidAt?: string;
+  createdAt: string;
+}
+
+interface ServerSaaSNotification {
+  id: string;
+  type: 'purchase_approved' | 'boleto_pending' | 'onboarding_completed';
+  title: string;
+  message: string;
+  agencyId: string;
+  agencyName?: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  planId: string;
+  planName: string;
+  planAmount: number;
+  paymentMethod: string;
+  subscriptionStatus: 'active' | 'pending_payment' | 'suspended';
+  mercadoPagoPaymentId?: string;
+  createdAt: string;
+  read: boolean;
+}
+
+interface ServerSaaSDb {
+  agencies: ServerSaaSAgency[];
+  notifications: ServerSaaSNotification[];
+  raonAdminCredentialHash?: string;
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function getMercadoPagoToken(): string | null {
+  const token =
+    process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim() ||
+    process.env.MP_ACCESS_TOKEN?.trim() ||
+    process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
+  return token && token.length > 0 ? token : null;
+}
+
+function sanitizeText(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen);
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function resolveSafeBaseUrl(req: Request): string {
+  const envUrl = process.env.URL?.trim() || process.env.APP_URL?.trim();
+  if (envUrl && /^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/.*)?$/.test(envUrl)) {
+    return envUrl.replace(/\/+$/, '');
+  }
+  try {
+    const u = new URL(req.url);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return 'https://app.raonsystem.com.br';
+  }
+}
+
+function readSaasDb(): ServerSaaSDb {
+  try {
+    if (fs.existsSync(SAAS_DB_PATH)) {
+      const raw = fs.readFileSync(SAAS_DB_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      return {
+        agencies: Array.isArray(parsed?.agencies) ? parsed.agencies : [],
+        notifications: Array.isArray(parsed?.notifications) ? parsed.notifications : [],
+        raonAdminCredentialHash:
+          typeof parsed?.raonAdminCredentialHash === 'string'
+            ? parsed.raonAdminCredentialHash
+            : undefined,
+      };
+    }
+  } catch {
+    // ignore read failure
+  }
+  return { agencies: [], notifications: [] };
+}
+
+function writeSaasDb(db: ServerSaaSDb): void {
+  try {
+    fs.writeFileSync(SAAS_DB_PATH, JSON.stringify(db, null, 2), 'utf8');
+  } catch {
+    // ignore write failure
+  }
+}
+
+function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordScrypt(password: string, stored: string): boolean {
+  const parts = stored.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, hexHash] = parts;
+  if (!salt || !hexHash) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const storedBuf = Buffer.from(hexHash, 'hex');
+  if (derived.length !== storedBuf.length) return false;
+  return crypto.timingSafeEqual(derived, storedBuf);
+}
+
+function timingSafeStringMatch(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function signAdminToken(email: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ email, role: 'raon_admin', exp: Date.now() + 1000 * 60 * 60 * 24 })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export default async function handler(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  // Normalize path whether invoked via /.netlify/functions/api/... or /api/...
+  let pathname = url.pathname
+    .replace(/^\/\.netlify\/functions\/api/, '/api')
+    .replace(/\/+$/, '');
+  if (!pathname.startsWith('/api')) {
+    pathname = `/api${pathname.startsWith('/') ? '' : '/'}${pathname}`;
+  }
+
+  const method = req.method.toUpperCase();
+
+  // 1. Mercado Pago Status
+  if (method === 'GET' && pathname === '/api/saas/mercadopago/status') {
+    return jsonResponse({ configured: Boolean(getMercadoPagoToken()), runtime: 'netlify' });
+  }
+
+  // 2. Admin Auth Status & Login
+  if (method === 'GET' && pathname === '/api/saas/admin-auth-status') {
+    const envPass = process.env.RAON_ADMIN_PASSWORD?.trim();
+    const db = readSaasDb();
+    return jsonResponse({
+      configured: Boolean(envPass || db.raonAdminCredentialHash),
+      source: envPass ? 'env' : db.raonAdminCredentialHash ? 'claimed' : 'unset',
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/saas/admin-login') {
+    const body: any = await req.json().catch(() => ({}));
+    const email = sanitizeText(body?.email, 160).toLowerCase();
+    const password = typeof body?.password === 'string' ? body.password.trim() : '';
+
+    if (email !== 'somosraon@gmail.com') {
+      return jsonResponse({ ok: false, message: 'E-mail de administrador inválido.' }, 401);
+    }
+
+    const envPass = process.env.RAON_ADMIN_PASSWORD?.trim();
+    if (envPass) {
+      if (!password || !timingSafeStringMatch(password, envPass)) {
+        return jsonResponse({ ok: false, message: 'Senha incorreta para o Raon Admin.' }, 401);
+      }
+      return jsonResponse({ ok: true, token: signAdminToken(email) });
+    }
+
+    const db = readSaasDb();
+    if (!db.raonAdminCredentialHash) {
+      return jsonResponse({ ok: false, needsSetup: true, message: 'Senha mestra ainda não configurada.' }, 200);
+    }
+    if (!password || !verifyPasswordScrypt(password, db.raonAdminCredentialHash)) {
+      return jsonResponse({ ok: false, message: 'Senha incorreta para o Raon Admin.' }, 401);
+    }
+    return jsonResponse({ ok: true, token: signAdminToken(email) });
+  }
+
+  if (method === 'POST' && pathname === '/api/saas/admin-claim') {
+    const envPass = process.env.RAON_ADMIN_PASSWORD?.trim();
+    if (envPass) {
+      return jsonResponse(
+        { ok: false, message: 'A senha mestra já está definida nas variáveis de ambiente.' },
+        409
+      );
+    }
+    const db = readSaasDb();
+    if (db.raonAdminCredentialHash) {
+      return jsonResponse({ ok: false, message: 'A senha mestra já foi configurada anteriormente.' }, 409);
+    }
+    const body: any = await req.json().catch(() => ({}));
+    const password = typeof body?.password === 'string' ? body.password.trim() : '';
+    if (password.length < 4) {
+      return jsonResponse({ ok: false, message: 'A senha deve ter pelo menos 4 caracteres.' }, 400);
+    }
+    db.raonAdminCredentialHash = hashPasswordScrypt(password);
+    writeSaasDb(db);
+    return jsonResponse({ ok: true, token: signAdminToken('somosraon@gmail.com') });
+  }
+
+  // 3. Create Real Pix Charge on Mercado Pago
+  if (method === 'POST' && pathname === '/api/saas/mercadopago/pix') {
+    const token = getMercadoPagoToken();
+    if (!token) {
+      return jsonResponse(
+        {
+          error: 'MERCADO_PAGO_NOT_CONFIGURED',
+          message:
+            'A variável MERCADO_PAGO_ACCESS_TOKEN ainda não foi adicionada nas Environment Variables do Netlify (ou Secrets do servidor).',
+        },
+        503
+      );
+    }
+
+    const body: any = await req.json().catch(() => ({}));
+    const planId = sanitizeText(body?.planId, 40);
+    const planName = sanitizeText(body?.planName, 120) || 'Assinatura Raon System';
+    const payerName = sanitizeText(body?.payerName, 120);
+    const payerEmail = sanitizeText(body?.payerEmail, 160).toLowerCase();
+    const rawAmount = Number(body?.amount);
+
+    if (!planId || !Number.isFinite(rawAmount) || rawAmount < 1 || rawAmount > 100000) {
+      return jsonResponse({ message: 'Plano ou valor da assinatura inválido.' }, 400);
+    }
+    if (!payerEmail || !isValidEmail(payerEmail)) {
+      return jsonResponse({ message: 'Informe um e-mail válido para gerar o Pix.' }, 400);
+    }
+    if (payerName.length < 2) {
+      return jsonResponse({ message: 'Informe seu nome completo para gerar o Pix.' }, 400);
+    }
+
+    const nameParts = payerName.split(/\s+/);
+    const firstName = nameParts[0] || 'Cliente';
+    const lastName = nameParts.slice(1).join(' ') || 'Raon';
+    const externalRef = `raon_saas_${planId}_${crypto.randomUUID()}`;
+    const idempotencyKey = crypto.randomUUID();
+
+    try {
+      const mpResponse = await fetch('https://api.mercadopago.com/v1/payments', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          transaction_amount: Number(rawAmount.toFixed(2)),
+          description: `Raon System SaaS — ${planName}`,
+          payment_method_id: 'pix',
+          external_reference: externalRef,
+          payer: {
+            email: payerEmail,
+            first_name: firstName,
+            last_name: lastName,
+          },
+        }),
+      });
+
+      const data: any = await mpResponse.json().catch(() => ({}));
+      if (!mpResponse.ok) {
+        const apiMsg =
+          typeof data?.message === 'string'
+            ? data.message
+            : 'Não foi possível gerar o Pix no Mercado Pago.';
+        return jsonResponse(
+          { message: apiMsg },
+          mpResponse.status >= 400 && mpResponse.status < 500 ? 400 : 502
+        );
+      }
+
+      const txData = data?.point_of_interaction?.transaction_data || {};
+      const rawBase64 = typeof txData.qr_code_base64 === 'string' ? txData.qr_code_base64 : '';
+      const safeBase64 = /^[A-Za-z0-9+/=]+$/.test(rawBase64) ? rawBase64 : '';
+
+      return jsonResponse({
+        id: String(data.id),
+        status: String(data.status || 'pending'),
+        statusDetail: String(data.status_detail || ''),
+        qrCode: typeof txData.qr_code === 'string' ? txData.qr_code : '',
+        qrCodeBase64: safeBase64,
+        ticketUrl:
+          typeof txData.ticket_url === 'string' && txData.ticket_url.startsWith('https://')
+            ? txData.ticket_url
+            : '',
+        expiresAt: typeof data.date_of_expiration === 'string' ? data.date_of_expiration : '',
+      });
+    } catch {
+      return jsonResponse(
+        { message: 'Erro de comunicação com a API do Mercado Pago. Tente novamente.' },
+        502
+      );
+    }
+  }
+
+  // 4. Check Payment Status by Numeric ID
+  const paymentMatch = pathname.match(/^\/api\/saas\/mercadopago\/payment\/([^/]+)$/);
+  if (method === 'GET' && paymentMatch) {
+    const token = getMercadoPagoToken();
+    if (!token) {
+      return jsonResponse(
+        { error: 'MERCADO_PAGO_NOT_CONFIGURED', message: 'Mercado Pago não configurado no servidor.' },
+        503
+      );
+    }
+    const paymentId = sanitizeText(decodeURIComponent(paymentMatch[1]), 24);
+    if (!/^\d{1,20}$/.test(paymentId)) {
+      return jsonResponse({ message: 'Identificador de pagamento inválido.' }, 400);
+    }
+
+    try {
+      const mpResponse = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data: any = await mpResponse.json().catch(() => ({}));
+      if (!mpResponse.ok) {
+        return jsonResponse(
+          { message: 'Pagamento não localizado no Mercado Pago.' },
+          mpResponse.status === 404 ? 404 : 502
+        );
+      }
+
+      const extUrl = data?.transaction_details?.external_resource_url;
+      return jsonResponse({
+        id: String(data.id),
+        status: String(data.status || 'pending'),
+        statusDetail: String(data.status_detail || ''),
+        transactionAmount: Number(data.transaction_amount || 0),
+        dateApproved: typeof data.date_approved === 'string' ? data.date_approved : '',
+        paymentMethodId: String(data.payment_method_id || ''),
+        paymentTypeId: String(data.payment_type_id || ''),
+        ticketUrl: typeof extUrl === 'string' && extUrl.startsWith('https://') ? extUrl : '',
+      });
+    } catch {
+      return jsonResponse({ message: 'Erro ao consultar status no Mercado Pago.' }, 502);
+    }
+  }
+
+  // 5. Check Checkout Pro Reference
+  const refMatch = pathname.match(/^\/api\/saas\/mercadopago\/check-reference\/([^/]+)$/);
+  if (method === 'GET' && refMatch) {
+    const token = getMercadoPagoToken();
+    if (!token) {
+      return jsonResponse(
+        { error: 'MERCADO_PAGO_NOT_CONFIGURED', message: 'Mercado Pago não configurado no servidor.' },
+        503
+      );
+    }
+    const externalRef = sanitizeText(decodeURIComponent(refMatch[1]), 120);
+    if (!/^raon_saas_[a-zA-Z0-9_-]{4,100}$/.test(externalRef)) {
+      return jsonResponse({ message: 'Referência de pagamento inválida.' }, 400);
+    }
+
+    try {
+      const searchUrl = `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(
+        externalRef
+      )}&sort=date_created&criteria=desc&limit=5`;
+      const mpResponse = await fetch(searchUrl, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data: any = await mpResponse.json().catch(() => ({}));
+      if (!mpResponse.ok) {
+        return jsonResponse({ message: 'Não foi possível consultar o pagamento no Mercado Pago.' }, 502);
+      }
+
+      const results: any[] = Array.isArray(data?.results) ? data.results : [];
+      if (results.length === 0) {
+        return jsonResponse({ found: false, status: 'not_found' });
+      }
+      const latest = results.find(r => r?.status === 'approved') || results[0];
+      const extUrl = latest?.transaction_details?.external_resource_url;
+
+      return jsonResponse({
+        found: true,
+        id: String(latest.id),
+        status: String(latest.status || 'pending'),
+        statusDetail: String(latest.status_detail || ''),
+        transactionAmount: Number(latest.transaction_amount || 0),
+        dateApproved: typeof latest.date_approved === 'string' ? latest.date_approved : '',
+        paymentMethodId: String(latest.payment_method_id || ''),
+        paymentTypeId: String(latest.payment_type_id || ''),
+        ticketUrl: typeof extUrl === 'string' && extUrl.startsWith('https://') ? extUrl : '',
+      });
+    } catch {
+      return jsonResponse({ message: 'Erro ao verificar referência no Mercado Pago.' }, 502);
+    }
+  }
+
+  // 6. Create Checkout Pro Preference (Card / Boleto)
+  if (method === 'POST' && pathname === '/api/saas/mercadopago/preference') {
+    const token = getMercadoPagoToken();
+    if (!token) {
+      return jsonResponse(
+        {
+          error: 'MERCADO_PAGO_NOT_CONFIGURED',
+          message:
+            'A variável MERCADO_PAGO_ACCESS_TOKEN ainda não foi configurada no Netlify (ou Secrets do servidor).',
+        },
+        503
+      );
+    }
+
+    const body: any = await req.json().catch(() => ({}));
+    const planId = sanitizeText(body?.planId, 40);
+    const planName = sanitizeText(body?.planName, 120) || 'Assinatura Raon System';
+    const payerName = sanitizeText(body?.payerName, 120);
+    const payerEmail = sanitizeText(body?.payerEmail, 160).toLowerCase();
+    const paymentMethod = sanitizeText(body?.paymentMethod, 40);
+    const rawAmount = Number(body?.amount);
+
+    if (!planId || !Number.isFinite(rawAmount) || rawAmount < 1 || rawAmount > 100000) {
+      return jsonResponse({ message: 'Plano ou valor da assinatura inválido.' }, 400);
+    }
+    if (!payerEmail || !isValidEmail(payerEmail)) {
+      return jsonResponse({ message: 'Informe um e-mail válido para abrir o checkout.' }, 400);
+    }
+
+    const baseUrl = resolveSafeBaseUrl(req);
+    const externalRef = `raon_saas_${planId}_${crypto.randomUUID()}`;
+    const excludedPaymentTypes =
+      paymentMethod === 'Boleto'
+        ? [{ id: 'credit_card' }, { id: 'debit_card' }]
+        : paymentMethod === 'Cartão de Crédito'
+        ? [{ id: 'ticket' }]
+        : undefined;
+
+    try {
+      const mpResponse = await fetch('https://api.mercadopago.com/checkout/preferences', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          items: [
+            {
+              id: planId,
+              title: `Raon System — ${planName}`,
+              quantity: 1,
+              currency_id: 'BRL',
+              unit_price: Number(rawAmount.toFixed(2)),
+            },
+          ],
+          payer: {
+            name: payerName || undefined,
+            email: payerEmail,
+          },
+          ...(excludedPaymentTypes
+            ? {
+                payment_methods: {
+                  excluded_payment_types: excludedPaymentTypes,
+                },
+              }
+            : {}),
+          external_reference: externalRef,
+          back_urls: {
+            success: `${baseUrl}/?assinar=1&mp_status=approved&mp_ref=${encodeURIComponent(externalRef)}`,
+            pending: `${baseUrl}/?assinar=1&mp_status=pending&mp_ref=${encodeURIComponent(externalRef)}`,
+            failure: `${baseUrl}/?assinar=1&mp_status=failure&mp_ref=${encodeURIComponent(externalRef)}`,
+          },
+          auto_return: baseUrl.startsWith('https://') ? 'approved' : undefined,
+        }),
+      });
+
+      const data: any = await mpResponse.json().catch(() => ({}));
+      if (!mpResponse.ok || !data?.init_point) {
+        return jsonResponse(
+          {
+            message:
+              typeof data?.message === 'string'
+                ? data.message
+                : 'Não foi possível criar o link de checkout no Mercado Pago.',
+          },
+          502
+        );
+      }
+
+      const initPoint =
+        typeof data.init_point === 'string' && data.init_point.startsWith('https://')
+          ? data.init_point
+          : '';
+
+      return jsonResponse({
+        id: String(data.id || ''),
+        initPoint,
+        externalReference: externalRef,
+      });
+    } catch {
+      return jsonResponse({ message: 'Erro ao gerar checkout Mercado Pago.' }, 502);
+    }
+  }
+
+  // 7. SaaS Registry & Notifications
+  if (method === 'GET' && pathname === '/api/saas/admin-feed') {
+    const db = readSaasDb();
+    return jsonResponse({
+      agencies: db.agencies,
+      notifications: db.notifications.slice(0, 100),
+      unreadCount: db.notifications.filter(n => !n.read).length,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/saas/agencies') {
+    const b: any = await req.json().catch(() => ({}));
+    const id = sanitizeText(b.id, 64);
+    const ownerName = sanitizeText(b.ownerName, 120);
+    const ownerEmail = sanitizeText(b.ownerEmail, 160).toLowerCase();
+    const ownerPhone = sanitizeText(b.ownerPhone, 32);
+    const planId = sanitizeText(b.planId, 60);
+    const planName = sanitizeText(b.planName, 120);
+    const planAmount = Number(b.planAmount || 0);
+    const paymentMethod = sanitizeText(b.paymentMethod, 40) || 'Pix';
+    const rawStatus = sanitizeText(b.subscriptionStatus, 30);
+    const subscriptionStatus: 'active' | 'pending_payment' | 'suspended' =
+      rawStatus === 'active' || rawStatus === 'suspended' ? rawStatus : 'pending_payment';
+    const mercadoPagoPaymentId = sanitizeText(b.mercadoPagoPaymentId, 32) || undefined;
+
+    if (!id || !ownerName || !ownerEmail || !planId) {
+      return jsonResponse({ message: 'Dados incompletos para registrar conta SaaS.' }, 400);
+    }
+
+    const db = readSaasDb();
+    const now = new Date().toISOString();
+    const record: ServerSaaSAgency = {
+      id,
+      ownerName,
+      ownerEmail,
+      ownerPhone,
+      agencyName: sanitizeText(b.agencyName, 140),
+      documentType: b.documentType === 'CPF' ? 'CPF' : 'CNPJ',
+      documentNumber: sanitizeText(b.documentNumber, 32),
+      contactEmail: sanitizeText(b.contactEmail, 160).toLowerCase() || ownerEmail,
+      contactPhone: sanitizeText(b.contactPhone, 32) || ownerPhone,
+      city: sanitizeText(b.city, 80),
+      state: sanitizeText(b.state, 10),
+      address: sanitizeText(b.address, 160),
+      addressNumber: sanitizeText(b.addressNumber, 20),
+      hasCompletedOnboarding: Boolean(b.hasCompletedOnboarding),
+      subscriptionStatus,
+      planId,
+      planName,
+      planAmount: Number.isFinite(planAmount) ? planAmount : 0,
+      paymentMethod,
+      mercadoPagoPaymentId,
+      paidAt: subscriptionStatus === 'active' ? sanitizeText(b.paidAt, 40) || now : undefined,
+      createdAt: sanitizeText(b.createdAt, 40) || now,
+    };
+
+    const existingIdx = db.agencies.findIndex(a => a.id === id);
+    if (existingIdx >= 0) {
+      db.agencies[existingIdx] = record;
+    } else {
+      db.agencies.unshift(record);
+      db.notifications.unshift({
+        id: `notif_${crypto.randomUUID().slice(0, 12)}`,
+        type: subscriptionStatus === 'active' ? 'purchase_approved' : 'boleto_pending',
+        title:
+          subscriptionStatus === 'active'
+            ? `Nova Compra Aprovada — ${planName}`
+            : `Novo Pedido via Boleto — ${planName}`,
+        message:
+          subscriptionStatus === 'active'
+            ? `${ownerName} (${ownerEmail}) assinou ${planName} via ${paymentMethod} e já tem acesso ativo.`
+            : `${ownerName} (${ownerEmail}) gerou pedido em ${planName} via ${paymentMethod}. Aguardando compensação.`,
+        agencyId: id,
+        agencyName: record.agencyName || undefined,
+        ownerName,
+        ownerEmail,
+        ownerPhone,
+        planId,
+        planName,
+        planAmount: record.planAmount,
+        paymentMethod,
+        subscriptionStatus,
+        mercadoPagoPaymentId,
+        createdAt: now,
+        read: false,
+      });
+    }
+
+    writeSaasDb(db);
+    return jsonResponse({ ok: true, agency: record });
+  }
+
+  const agencyMatch = pathname.match(/^\/api\/saas\/agencies\/([^/]+)$/);
+  if (agencyMatch && method === 'PATCH') {
+    const agencyId = sanitizeText(decodeURIComponent(agencyMatch[1]), 64);
+    const db = readSaasDb();
+    const idx = db.agencies.findIndex(a => a.id === agencyId);
+    if (idx < 0) {
+      return jsonResponse({ message: 'Agência não encontrada.' }, 404);
+    }
+
+    const prev = db.agencies[idx];
+    const b: any = await req.json().catch(() => ({}));
+    const now = new Date().toISOString();
+    const nextStatus =
+      b.subscriptionStatus === 'active' ||
+      b.subscriptionStatus === 'pending_payment' ||
+      b.subscriptionStatus === 'suspended'
+        ? b.subscriptionStatus
+        : prev.subscriptionStatus;
+
+    const updated: ServerSaaSAgency = {
+      ...prev,
+      agencyName: b.agencyName !== undefined ? sanitizeText(b.agencyName, 140) : prev.agencyName,
+      documentType:
+        b.documentType === 'CPF' || b.documentType === 'CNPJ' ? b.documentType : prev.documentType,
+      documentNumber:
+        b.documentNumber !== undefined ? sanitizeText(b.documentNumber, 32) : prev.documentNumber,
+      contactEmail:
+        b.contactEmail !== undefined
+          ? sanitizeText(b.contactEmail, 160).toLowerCase()
+          : prev.contactEmail,
+      contactPhone:
+        b.contactPhone !== undefined ? sanitizeText(b.contactPhone, 32) : prev.contactPhone,
+      city: b.city !== undefined ? sanitizeText(b.city, 80) : prev.city,
+      state: b.state !== undefined ? sanitizeText(b.state, 10) : prev.state,
+      address: b.address !== undefined ? sanitizeText(b.address, 160) : prev.address,
+      addressNumber:
+        b.addressNumber !== undefined ? sanitizeText(b.addressNumber, 20) : prev.addressNumber,
+      hasCompletedOnboarding:
+        typeof b.hasCompletedOnboarding === 'boolean'
+          ? b.hasCompletedOnboarding
+          : prev.hasCompletedOnboarding,
+      subscriptionStatus: nextStatus,
+      paidAt: nextStatus === 'active' ? prev.paidAt || now : prev.paidAt,
+    };
+
+    db.agencies[idx] = updated;
+    writeSaasDb(db);
+    return jsonResponse({ ok: true, agency: updated });
+  }
+
+  if (agencyMatch && method === 'DELETE') {
+    const agencyId = sanitizeText(decodeURIComponent(agencyMatch[1]), 64);
+    const db = readSaasDb();
+    db.agencies = db.agencies.filter(a => a.id !== agencyId);
+    writeSaasDb(db);
+    return jsonResponse({ ok: true });
+  }
+
+  if (method === 'POST' && pathname === '/api/saas/notifications/mark-read') {
+    const body: any = await req.json().catch(() => ({}));
+    const notifId = sanitizeText(body?.id, 64);
+    const db = readSaasDb();
+    db.notifications = db.notifications.map(n =>
+      !notifId || n.id === notifId ? { ...n, read: true } : n
+    );
+    writeSaasDb(db);
+    return jsonResponse({ ok: true });
+  }
+
+  return jsonResponse({ message: 'Rota não encontrada.' }, 404);
+}

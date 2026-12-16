@@ -49,7 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
   const menuItems: { id: ActiveMenu; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     ...(isRaonAdmin
-      ? [{ id: 'saas_agencies' as ActiveMenu, label: 'Agências SaaS', icon: Building2 }]
+      ? [{ id: 'saas_agencies' as ActiveMenu, label: 'Clientes SaaS', icon: Building2 }]
       : []),
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'trips', label: 'Viagens', icon: Compass },

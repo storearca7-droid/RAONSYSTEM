@@ -21,6 +21,11 @@ import {
   Bell,
   RefreshCw,
   CheckCheck,
+  FileText,
+  Layers,
+  Rocket,
+  Crown,
+  FilterX,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AgencyAccount, SubscriptionStatus } from '../../types';
@@ -32,6 +37,8 @@ export const RaonAdminView: React.FC = () => {
     agencies,
     viewingAgencyId,
     selectAgencyForAdmin,
+    saasFilterPreset,
+    setSaasFilterPreset,
     getAgencyStats,
     updateAgencySubscriptionStatus,
     deleteAgencyAccount,
@@ -46,9 +53,21 @@ export const RaonAdminView: React.FC = () => {
 
   const [tab, setTab] = useState<'agencies' | 'notifications' | 'checkout_settings'>('agencies');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | SubscriptionStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | SubscriptionStatus>(
+    saasFilterPreset.status || 'all'
+  );
+  const [paymentFilter, setPaymentFilter] = useState<string>(
+    saasFilterPreset.paymentMethod || 'all'
+  );
+  const [planFilter, setPlanFilter] = useState<string>(saasFilterPreset.planId || 'all');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
+
+  useEffect(() => {
+    setStatusFilter(saasFilterPreset.status || 'all');
+    setPaymentFilter(saasFilterPreset.paymentMethod || 'all');
+    setPlanFilter(saasFilterPreset.planId || 'all');
+  }, [saasFilterPreset]);
 
   // SaaS Payment Page Configuration State
   const [cfgBrand, setCfgBrand] = useState(saasConfig.brandName);
@@ -97,11 +116,49 @@ export const RaonAdminView: React.FC = () => {
       ag.documentNumber.toLowerCase().includes(q) ||
       ag.city.toLowerCase().includes(q);
     const matchesStatus = statusFilter === 'all' || ag.subscriptionStatus === statusFilter;
-    return matchesSearch && matchesStatus;
+    const matchesPayment =
+      paymentFilter === 'all' || (ag.paymentMethod || 'Pix') === paymentFilter;
+    const matchesPlan = planFilter === 'all' || ag.planId === planFilter;
+    return matchesSearch && matchesStatus && matchesPayment && matchesPlan;
   });
 
   const activeAgenciesCount = agencies.filter(a => a.subscriptionStatus === 'active').length;
   const pendingAgenciesCount = agencies.filter(a => a.subscriptionStatus === 'pending_payment').length;
+  const paidPixCount = agencies.filter(
+    a => a.subscriptionStatus === 'active' && (a.paymentMethod || 'Pix') === 'Pix'
+  ).length;
+  const paidCardCount = agencies.filter(
+    a => a.subscriptionStatus === 'active' && a.paymentMethod === 'Cartão de Crédito'
+  ).length;
+  const boletoCount = agencies.filter(a => a.paymentMethod === 'Boleto').length;
+  const planNoSetupCount = agencies.filter(a => a.planId === 'mensal_sem_implantacao').length;
+  const planWithSetupCount = agencies.filter(a => a.planId === 'mensal_com_implantacao').length;
+  const planCustomAppCount = agencies.filter(a => a.planId === 'vitalicio_personalizado').length;
+
+  const hasActiveFilters =
+    statusFilter !== 'all' || paymentFilter !== 'all' || planFilter !== 'all' || search.trim() !== '';
+
+  const applyFilterPreset = (preset: {
+    status?: 'all' | SubscriptionStatus;
+    paymentMethod?: string;
+    planId?: string;
+  }) => {
+    setTab('agencies');
+    const next = {
+      status: preset.status || 'all',
+      paymentMethod: preset.paymentMethod || 'all',
+      planId: preset.planId || 'all',
+    };
+    setSaasFilterPreset(next);
+    setStatusFilter(next.status);
+    setPaymentFilter(next.paymentMethod);
+    setPlanFilter(next.planId);
+  };
+
+  const clearAllFilters = () => {
+    setSearch('');
+    applyFilterPreset({ status: 'all', paymentMethod: 'all', planId: 'all' });
+  };
 
   const platformTotals = agencies.reduce(
     (acc, ag) => {
@@ -240,23 +297,119 @@ export const RaonAdminView: React.FC = () => {
           </div>
         </div>
 
-        {/* Non-financial Platform KPIs */}
-        <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5">
-            <span className="text-[11px] font-semibold text-sky-200 uppercase">Agências Ativas</span>
-            <p className="text-2xl font-black text-white tabular-nums mt-0.5">{activeAgenciesCount}</p>
+        {/* Interactive SaaS Clients, Payments & Plans KPIs */}
+        <div className="mt-6 space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({})}
+              className="text-left rounded-2xl bg-white/10 border border-white/15 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="text-[10px] font-bold text-sky-200 uppercase block">Total Clientes SaaS</span>
+              <p className="text-2xl font-black text-white tabular-nums mt-0.5">{agencies.length}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ status: 'active' })}
+              className="text-left rounded-2xl bg-emerald-500/15 border border-emerald-400/30 p-3.5 hover:bg-emerald-500/25 transition-colors"
+            >
+              <span className="text-[10px] font-bold text-emerald-200 uppercase block">Ativas / Pagas</span>
+              <p className="text-2xl font-black text-emerald-300 tabular-nums mt-0.5">{activeAgenciesCount}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ status: 'pending_payment' })}
+              className="text-left rounded-2xl bg-amber-500/15 border border-amber-400/30 p-3.5 hover:bg-amber-500/25 transition-colors"
+            >
+              <span className="text-[10px] font-bold text-amber-200 uppercase block">Aguardando Pgto</span>
+              <p className="text-2xl font-black text-[#FFA800] tabular-nums mt-0.5">{pendingAgenciesCount}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ status: 'active', paymentMethod: 'Pix' })}
+              className="text-left rounded-2xl bg-white/10 border border-white/15 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-200 uppercase">
+                <QrCode className="h-3 w-3" /> Pagaram Pix
+              </span>
+              <p className="text-2xl font-black text-white tabular-nums mt-0.5">{paidPixCount}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ status: 'active', paymentMethod: 'Cartão de Crédito' })}
+              className="text-left rounded-2xl bg-white/10 border border-white/15 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="flex items-center gap-1 text-[10px] font-bold text-sky-200 uppercase">
+                <CreditCard className="h-3 w-3" /> Pagaram Cartão
+              </span>
+              <p className="text-2xl font-black text-white tabular-nums mt-0.5">{paidCardCount}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ paymentMethod: 'Boleto' })}
+              className="text-left rounded-2xl bg-white/10 border border-white/15 p-3.5 hover:bg-white/15 transition-colors"
+            >
+              <span className="flex items-center gap-1 text-[10px] font-bold text-amber-200 uppercase">
+                <FileText className="h-3 w-3" /> Boleto
+              </span>
+              <p className="text-2xl font-black text-white tabular-nums mt-0.5">{boletoCount}</p>
+            </button>
           </div>
-          <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5">
-            <span className="text-[11px] font-semibold text-sky-200 uppercase">Aguardando Pagamento</span>
-            <p className="text-2xl font-black text-[#FFA800] tabular-nums mt-0.5">{pendingAgenciesCount}</p>
-          </div>
-          <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5">
-            <span className="text-[11px] font-semibold text-sky-200 uppercase">Viagens na Plataforma</span>
-            <p className="text-2xl font-black text-white tabular-nums mt-0.5">{platformTotals.trips}</p>
-          </div>
-          <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5">
-            <span className="text-[11px] font-semibold text-sky-200 uppercase">Viajantes Cadastrados</span>
-            <p className="text-2xl font-black text-emerald-300 tabular-nums mt-0.5">{platformTotals.travelers}</p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ planId: 'mensal_sem_implantacao' })}
+              className="flex items-center justify-between rounded-2xl bg-white/10 border border-white/15 px-4 py-3 text-left hover:bg-white/15 transition-colors"
+            >
+              <div>
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-sky-200">
+                  <Layers className="h-3.5 w-3.5 text-[#FFA800]" />
+                  Plano Sem Implantação
+                </span>
+                <span className="text-[10px] text-sky-200/75">Clique para filtrar</span>
+              </div>
+              <p className="text-2xl font-black text-white tabular-nums">{planNoSetupCount}</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ planId: 'mensal_com_implantacao' })}
+              className="flex items-center justify-between rounded-2xl bg-[#FF6B00]/20 border border-[#FF6B00]/50 px-4 py-3 text-left hover:bg-[#FF6B00]/30 transition-colors"
+            >
+              <div>
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#FFA800]">
+                  <Rocket className="h-3.5 w-3.5" />
+                  Plano Com Implantação
+                </span>
+                <span className="text-[10px] text-sky-100/80">Clique para filtrar</span>
+              </div>
+              <p className="text-2xl font-black text-white tabular-nums">{planWithSetupCount}</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => applyFilterPreset({ planId: 'vitalicio_personalizado' })}
+              className="flex items-center justify-between rounded-2xl bg-emerald-500/15 border border-emerald-400/35 px-4 py-3 text-left hover:bg-emerald-500/25 transition-colors"
+            >
+              <div>
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-200">
+                  <Crown className="h-3.5 w-3.5 text-emerald-300" />
+                  App Próprio Personalizado
+                </span>
+                <span className="text-[10px] text-emerald-100/80">Clique para filtrar</span>
+              </div>
+              <p className="text-2xl font-black text-emerald-300 tabular-nums">{planCustomAppCount}</p>
+            </button>
+
+            <div className="flex items-center justify-between rounded-2xl bg-white/10 border border-white/10 px-4 py-3">
+              <div>
+                <span className="text-[11px] font-semibold text-sky-200 uppercase block">Uso na Plataforma</span>
+                <span className="text-[11px] text-sky-100/85">
+                  {platformTotals.trips} viagens · {platformTotals.travelers} viajantes
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -413,39 +566,84 @@ export const RaonAdminView: React.FC = () => {
         </div>
       ) : tab === 'agencies' ? (
         <div className="space-y-4">
-          {/* Search & Status Filters */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Buscar por agência, dono, e-mail, CNPJ/CPF ou cidade..."
-                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-xs sm:text-sm focus:border-[#0066FF] focus:outline-hidden"
-              />
+          {/* Search, Payment, Plan & Status Filters */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  placeholder="Buscar por agência, dono, e-mail, CNPJ/CPF ou cidade..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-4 text-xs sm:text-sm focus:border-[#0066FF] focus:bg-white focus:outline-hidden"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={paymentFilter}
+                  onChange={e => setPaymentFilter(e.target.value)}
+                  aria-label="Filtrar por forma de pagamento"
+                  className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 focus:border-[#0066FF] focus:outline-hidden"
+                >
+                  <option value="all">Todas formas de pagamento</option>
+                  <option value="Pix">Pix</option>
+                  <option value="Cartão de Crédito">Cartão de Crédito</option>
+                  <option value="Boleto">Boleto</option>
+                </select>
+
+                <select
+                  value={planFilter}
+                  onChange={e => setPlanFilter(e.target.value)}
+                  aria-label="Filtrar por plano"
+                  className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 focus:border-[#0066FF] focus:outline-hidden"
+                >
+                  <option value="all">Todos os planos</option>
+                  <option value="mensal_sem_implantacao">Plano Sem Implantação</option>
+                  <option value="mensal_com_implantacao">Plano Com Implantação</option>
+                  <option value="vitalicio_personalizado">Aplicativo Próprio Personalizado</option>
+                </select>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                  >
+                    <FilterX className="h-3.5 w-3.5" />
+                    <span>Limpar filtros</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[
-                { id: 'all', label: 'Todas' },
-                { id: 'active', label: 'Ativas' },
-                { id: 'pending_payment', label: 'Aguardando Pagamento' },
-                { id: 'suspended', label: 'Suspensas' },
-              ].map(f => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setStatusFilter(f.id as any)}
-                  className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-                    statusFilter === f.id
-                      ? 'bg-[#0066FF] text-white'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:border-blue-300'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all', label: 'Todas' },
+                  { id: 'active', label: 'Ativas / Pagas' },
+                  { id: 'pending_payment', label: 'Aguardando Pagamento' },
+                  { id: 'suspended', label: 'Suspensas' },
+                ].map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setStatusFilter(f.id as any)}
+                    className={`min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                      statusFilter === f.id
+                        ? 'bg-[#0066FF] text-white'
+                        : 'bg-slate-50 border border-slate-200 text-slate-600 hover:border-blue-300'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs font-semibold text-slate-500">
+                Exibindo <strong className="text-slate-900">{filteredAgencies.length}</strong> de{' '}
+                <strong className="text-slate-900">{agencies.length}</strong> clientes SaaS
+              </span>
             </div>
           </div>
 

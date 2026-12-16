@@ -72,11 +72,11 @@ export const LoginModal: React.FC = () => {
         setError('Informe seu e-mail ou login de acesso.');
         return;
       }
-      if (isEnteringRaonAdmin && !hasRaonAdminPassword) {
-        setShowRaonSetup(true);
-        return;
-      }
       if (!password.trim()) {
+        if (isEnteringRaonAdmin && !hasRaonAdminPassword) {
+          setShowRaonSetup(true);
+          return;
+        }
         setError('Informe sua senha.');
         return;
       }
@@ -84,6 +84,12 @@ export const LoginModal: React.FC = () => {
       const res = await login(identifier, password, 'admin');
       setIsSubmitting(false);
       if (!res.success) {
+        if (res.needsSetup && isEnteringRaonAdmin) {
+          setRaonNewPwd(password);
+          setRaonConfirmPwd(password);
+          setShowRaonSetup(true);
+          return;
+        }
         setError(res.message || 'E-mail ou senha incorretos.');
         if (res.needsPayment) {
           setNeedsPayment(true);

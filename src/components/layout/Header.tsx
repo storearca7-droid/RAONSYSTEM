@@ -61,7 +61,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
       ? [
           {
             id: 'saas_agencies' as ActiveMenu,
-            label: 'Agências',
+            label: 'Clientes SaaS',
             icon: Building2,
             badge: unreadNotificationsCount > 0 ? unreadNotificationsCount : undefined,
           },
@@ -104,7 +104,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
   const getMenuTitle = () => {
     switch (activeMenu) {
       case 'saas_agencies':
-        return 'Raon Admin — Agências Cadastradas';
+        return 'Raon Admin — Clientes SaaS & Assinaturas';
       case 'dashboard':
         return `Dashboard — ${currentAgency?.agencyName || settings.agencyName || 'Agência'}`;
       case 'trips':
