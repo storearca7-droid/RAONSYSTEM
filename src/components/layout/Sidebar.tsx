@@ -12,6 +12,7 @@ import {
   LogOut,
   ExternalLink,
   ChevronRight,
+  Building2,
 } from 'lucide-react';
 import { useApp, ActiveMenu } from '../../context/AppContext';
 import { getBirthdayInfo } from '../../lib/birthdays';
@@ -24,21 +25,45 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
-  const { activeMenu, setActiveMenu, setSelectedTripId, currentUser, logout, trips, setPublicTripSlug, travelers } = useApp();
+  const {
+    activeMenu,
+    setActiveMenu,
+    setSelectedTripId,
+    currentUser,
+    isRaonAdmin,
+    canAccessFinancial,
+    currentAgency,
+    settings,
+    logout,
+    trips,
+    setPublicTripSlug,
+    travelers,
+    planCapabilities,
+    unreadNotificationsCount,
+  } = useApp();
 
   const todayCount = travelers.filter(t => getBirthdayInfo(t.birthDate).isToday).length;
   const weekCount = travelers.filter(t => getBirthdayInfo(t.birthDate).isUpcomingWeek).length;
 
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'agency_admin' || currentUser?.role === 'raon_admin';
 
   const menuItems: { id: ActiveMenu; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    ...(isRaonAdmin
+      ? [{ id: 'saas_agencies' as ActiveMenu, label: 'Agências SaaS', icon: Building2 }]
+      : []),
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'trips', label: 'Viagens', icon: Compass },
     { id: 'travelers', label: 'Viajantes', icon: Users },
     { id: 'birthdays', label: 'Aniversariantes', icon: Cake },
-    { id: 'financial', label: 'Financeiro', icon: Wallet },
-    { id: 'partners', label: 'Parceiros', icon: Handshake },
-    { id: 'products', label: 'Produtos', icon: ShoppingBag },
+    ...(canAccessFinancial
+      ? [{ id: 'financial' as ActiveMenu, label: 'Financeiro', icon: Wallet }]
+      : []),
+    ...(planCapabilities.allowPartners
+      ? [{ id: 'partners' as ActiveMenu, label: 'Parceiros', icon: Handshake }]
+      : []),
+    ...(planCapabilities.allowStore
+      ? [{ id: 'products' as ActiveMenu, label: 'Produtos', icon: ShoppingBag }]
+      : []),
     { id: 'reports', label: 'Relatórios', icon: BarChart3 },
     ...(isAdmin
       ? [{ id: 'coordinators' as ActiveMenu, label: 'Coordenadores', icon: ShieldCheck }]
@@ -78,10 +103,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         {/* Brand Area with Uploaded Raon Logo */}
         <div className="flex h-20 items-center justify-between gap-3 border-b border-blue-900/60 px-5">
           <RaonLogo size="sm" onDark />
-          <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300/90 text-right leading-tight">
-            Gestão de
-            <br />
-            Viagens
+          <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300/90 text-right leading-tight max-w-[110px] truncate">
+            {currentAgency?.agencyName || settings.agencyName || 'Gestão SaaS'}
           </span>
         </div>
 
@@ -111,7 +134,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                   />
                   <span>{item.label}</span>
                 </div>
-                {item.id === 'birthdays' && todayCount > 0 ? (
+                {item.id === 'saas_agencies' && unreadNotificationsCount > 0 ? (
+                  <span className="rounded-full bg-[#FF6B00] px-2 py-0.5 text-[10px] font-black text-white shadow-xs animate-pulse">
+                    {unreadNotificationsCount} nova{unreadNotificationsCount > 1 ? 's' : ''}
+                  </span>
+                ) : item.id === 'birthdays' && todayCount > 0 ? (
                   <span className="rounded-full bg-[#FF6B00] px-2 py-0.5 text-[10px] font-black text-white shadow-xs animate-pulse">
                     Hoje ({todayCount})
                   </span>
@@ -158,8 +185,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                   {currentUser?.name || 'Raon admin'}
                 </p>
                 <p className="truncate text-[10px] text-sky-300/80">
-                  {isAdmin
-                    ? 'Administrador Geral'
+                  {isRaonAdmin
+                    ? 'Raon Admin Geral'
+                    : currentUser?.role === 'agency_admin'
+                    ? 'Admin da Agência'
                     : `Coordenador${currentUser?.cpf ? ` • ${currentUser.cpf}` : ''}`}
                 </p>
               </div>

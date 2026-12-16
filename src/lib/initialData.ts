@@ -8,7 +8,9 @@ import {
   AuditLog, 
   AgencySettings, 
   UserProfile,
-  Product
+  Product,
+  SaaSPlatformConfig,
+  AgencyAccount,
 } from '../types';
 
 export const INITIAL_SETTINGS: AgencySettings = {
@@ -32,9 +34,10 @@ export const INITIAL_SETTINGS: AgencySettings = {
 
 export const INITIAL_USER: UserProfile = {
   id: 'usr_admin_1',
-  name: 'Raon admin',
+  name: 'Raon Admin',
   email: 'somosraon@gmail.com',
-  role: 'admin',
+  role: 'raon_admin',
+  agencyId: 'agency_raon_demo',
 };
 
 export const INITIAL_PARTNERS: Partner[] = [
@@ -888,3 +891,101 @@ export const INITIAL_PRODUCTS: Product[] = [
     createdAt: '2026-09-01T11:30:00Z',
   },
 ];
+
+export const INITIAL_SAAS_CONFIG: SaaSPlatformConfig = {
+  configVersion: 4,
+  brandName: 'Raon System',
+  supportWhatsapp: '5575988644742',
+  supportEmail: 'somosraon@gmail.com',
+  pixKey: '34.821.902/0001-44',
+  pixKeyType: 'CNPJ',
+  bankInfo: 'Boleto bancário compensado via Mercado Pago (liberação após confirmação do pagamento)',
+  checkoutHeadline: 'Escolha seu Plano Raon System para sua Agência',
+  checkoutSubheadline:
+    'Pague com Pix ou Cartão para liberação imediata, ou por Boleto (liberação automática após compensação bancária).',
+  autoActivateOnCheckout: true,
+  plans: [
+    {
+      id: 'mensal_sem_implantacao',
+      name: 'Plano Mensal (Sem Implantação)',
+      price: 2.0,
+      setupFee: 0,
+      recurringMonthly: 2.0,
+      periodLabel: '/mês',
+      badge: 'Valor Teste · Sem Implantação',
+      description:
+        'Toda a implantação, cadastros e registros iniciais ficam por conta do cliente. Sem loja virtual, sem fornecedores e sem escolha de poltrona pelo passageiro.',
+      features: [
+        'Valor promocional de teste: R$ 2,00/mês (sem implantação)',
+        'Implantação, cadastros e registros por conta do cliente',
+        'Não inclui escolha de poltronas pelo passageiro',
+        'Não inclui Loja Virtual nem cadastro de Fornecedores',
+        'Pix e Cartão liberam na hora · Boleto após compensação',
+      ],
+    },
+    {
+      id: 'mensal_com_implantacao',
+      name: 'Plano Mensal + Implantação',
+      price: 1900.0,
+      setupFee: 1900.0,
+      recurringMonthly: 69.9,
+      periodLabel: ' implantação',
+      badge: 'Mais escolhido',
+      highlight: true,
+      description:
+        'Nossa equipe faz toda a implantação com os dados da sua agência, com acesso ao público completo, loja virtual, fornecedores e escolha de poltronas.',
+      features: [
+        'Taxa única de implantação de R$ 1.900,00 (paga na adesão)',
+        'Mensalidade reduzida de apenas R$ 69,90/mês',
+        'Acesso completo ao público + mapa de poltronas Double Deck',
+        'Loja Virtual de produtos e cadastro de Fornecedores liberados',
+        'Aplicativo entregue configurado, funcionando e fluindo',
+      ],
+    },
+    {
+      id: 'vitalicio_personalizado',
+      name: 'Aplicativo Próprio & Personalizado',
+      price: 4700.0,
+      setupFee: 4700.0,
+      recurringMonthly: 0,
+      periodLabel: ' pagamento único',
+      badge: 'Vitalício · Sem Mensalidade',
+      description:
+        'Sistema completo e exclusivo com a logomarca e cores da sua agência, implantação feita pela nossa equipe, sem mensalidade e manutenção inclusa de forma vitalícia.',
+      features: [
+        'Pagamento único de R$ 4.700,00 — ZERO mensalidade',
+        'Exclusivo com a logomarca e cores da sua agência',
+        'Acesso completo ao público, loja virtual, fornecedores e poltronas',
+        'Manutenção inclusa de forma vitalícia pela nossa equipe',
+        'Aplicativo entregue funcionando e fluindo para vender',
+      ],
+    },
+  ],
+};
+
+export const INITIAL_DEMO_AGENCY: AgencyAccount = {
+  id: 'agency_raon_demo',
+  ownerName: 'Raon Turismo Matriz',
+  ownerEmail: 'agencia@raonsystem.com.br',
+  ownerPhone: '(82) 99824-1020',
+  passwordHash: '',
+  agencyName: 'Raon System — Gestão de Viagens',
+  documentType: 'CNPJ',
+  documentNumber: '34.821.902/0001-44',
+  contactEmail: 'somosraon@gmail.com',
+  contactPhone: '(82) 99824-1020',
+  city: 'Maceió',
+  state: 'AL',
+  address: 'Av. Fernandes Lima, 1420 - Sala 402, Farol',
+  addressNumber: '1420',
+  logoUrl: '/images/logo.jpg',
+  hasCompletedOnboarding: true,
+  subscriptionStatus: 'active',
+  planId: 'anual',
+  planName: 'Plano Agência Anual',
+  planAmount: 1290.0,
+  paymentMethod: 'Pix',
+  paidAt: '2026-08-01T10:00:00Z',
+  createdAt: '2026-08-01T10:00:00Z',
+  isDemo: true,
+};

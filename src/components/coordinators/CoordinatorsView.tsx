@@ -77,7 +77,7 @@ export const CoordinatorsView: React.FC = () => {
   const [auditActorFilter, setAuditActorFilter] = useState<string>('ALL');
   const [auditKeyword, setAuditKeyword] = useState('');
 
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'agency_admin' || currentUser?.role === 'raon_admin';
 
   const filteredCoordinators = useMemo(() => {
     const q = search.trim().toLowerCase();

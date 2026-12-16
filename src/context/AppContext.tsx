@@ -20,6 +20,12 @@ import {
   TripCompanionGroup,
   Product,
   Coordinator,
+  SaaSPlatformConfig,
+  AgencyAccount,
+  AgencyWorkspaceData,
+  SubscriptionStatus,
+  SaaSNotification,
+  PlanCapabilities,
 } from '../types';
 import {
   INITIAL_SETTINGS,
@@ -32,6 +38,8 @@ import {
   INITIAL_EXPENSES,
   INITIAL_AUDIT_LOGS,
   INITIAL_PRODUCTS,
+  INITIAL_SAAS_CONFIG,
+  INITIAL_DEMO_AGENCY,
 } from '../lib/initialData';
 import {
   generateId,
@@ -40,13 +48,17 @@ import {
   formatBRL,
   buildWhatsAppLink,
   isValidCPF,
+  isValidCNPJ,
   hasFullName,
   formatCPF,
+  formatCNPJ,
+  hashSecret,
 } from '../lib/utils';
 import { normalizeSeatNumber, getEffectiveBusConfig } from '../lib/busSeats';
 import { testSupabaseConnection } from '../lib/supabase';
 
 export type ActiveMenu =
+  | 'saas_agencies'
   | 'dashboard'
   | 'trips'
   | 'travelers'
@@ -70,14 +82,75 @@ interface AppContextType {
   setPublicCheckinSlug: (slug: string | null) => void;
   currentUser: UserProfile | null;
   isLoggedIn: boolean;
+  isRaonAdmin: boolean;
+  canAccessFinancial: boolean;
+  authScreen: 'login' | 'checkout';
+  setAuthScreen: (screen: 'login' | 'checkout') => void;
+  currentAgency: AgencyAccount | null;
+  needsAgencyOnboarding: boolean;
+  agencies: AgencyAccount[];
+  viewingAgencyId: string;
+  selectAgencyForAdmin: (agencyId: string, targetMenu?: ActiveMenu) => void;
+  getAgencyStats: (agencyId: string) => {
+    tripsCount: number;
+    publishedTripsCount: number;
+    travelersCount: number;
+    registrationsCount: number;
+    coordinatorsCount: number;
+    partnersCount: number;
+  };
+  planCapabilities: PlanCapabilities;
+  saasNotifications: SaaSNotification[];
+  unreadNotificationsCount: number;
+  refreshSaasAdminFeed: () => Promise<void>;
+  markSaasNotificationsRead: (notifId?: string) => Promise<void>;
+  saasConfig: SaaSPlatformConfig;
+  updateSaasConfig: (patch: Partial<SaaSPlatformConfig>) => void;
+  hasRaonAdminPassword: boolean;
+  setupRaonAdminPassword: (newPassword: string) => Promise<{ success: boolean; message: string }>;
+  resetPasswordByEmail: (
+    email: string,
+    verificationPhoneOrDoc: string,
+    newPassword: string
+  ) => Promise<{ success: boolean; message: string }>;
+  registerSaaSAgency: (data: {
+    ownerName: string;
+    ownerEmail: string;
+    ownerPhone: string;
+    password: string;
+    planId: string;
+    paymentMethod: PaymentMethod;
+    autoLogin?: boolean;
+    verifiedMercadoPagoId?: string;
+    pendingMercadoPagoId?: string;
+  }) => Promise<{ success: boolean; agency?: AgencyAccount; message: string }>;
+  completeAgencyOnboarding: (data: {
+    agencyName: string;
+    documentType: 'CNPJ' | 'CPF';
+    documentNumber: string;
+    contactEmail: string;
+    contactPhone: string;
+    city: string;
+    state: string;
+    address: string;
+    addressNumber?: string;
+    logoUrl?: string;
+    pixKey?: string;
+    pixKeyType?: AgencySettings['pixKeyType'];
+    bankName?: string;
+    bankAccount?: string;
+    termsAndConditions?: string;
+  }) => { success: boolean; message: string };
+  updateAgencySubscriptionStatus: (agencyId: string, status: SubscriptionStatus) => void;
+  deleteAgencyAccount: (agencyId: string) => { success: boolean; message: string };
   login: (
     identifier?: string,
     password?: string,
     mode?: 'admin' | 'coordinator'
-  ) => { success: boolean; message?: string };
+  ) => Promise<{ success: boolean; message?: string; needsPayment?: boolean; pendingAgency?: AgencyAccount }>;
   logout: () => void;
 
-  // Coordinators (Admin Geral only)
+  // Coordinators (Admin Geral da Agência ou Raon Admin)
   coordinators: Coordinator[];
   createCoordinator: (
     data: Omit<Coordinator, 'id' | 'createdAt' | 'isActive' | 'createdBy'>
@@ -235,163 +308,452 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'dinho_tour_app_state_v1';
+const SAAS_AGENCIES_KEY = 'raon_saas_agencies_v1';
+const SAAS_WORKSPACES_KEY = 'raon_saas_workspaces_v1';
+const SAAS_CONFIG_KEY = 'raon_saas_config_v1';
+const SAAS_SESSION_KEY = 'raon_saas_session_v2';
+const RAON_ADMIN_PWD_KEY = 'raon_admin_pwd_hash_v1';
+
+const createDemoWorkspace = (): AgencyWorkspaceData => {
+  try {
+    const legacyTrips = localStorage.getItem(LOCAL_STORAGE_KEY + '_trips');
+    const legacyTravelers = localStorage.getItem(LOCAL_STORAGE_KEY + '_travelers');
+    const legacyRegs = localStorage.getItem(LOCAL_STORAGE_KEY + '_registrations');
+    const legacyPayments = localStorage.getItem(LOCAL_STORAGE_KEY + '_payments');
+    const legacyExpenses = localStorage.getItem(LOCAL_STORAGE_KEY + '_expenses');
+    const legacyPartners = localStorage.getItem(LOCAL_STORAGE_KEY + '_partners');
+    const legacyProducts = localStorage.getItem(LOCAL_STORAGE_KEY + '_products');
+    const legacyAudit = localStorage.getItem(LOCAL_STORAGE_KEY + '_audit');
+    const legacyCoords = localStorage.getItem(LOCAL_STORAGE_KEY + '_coordinators');
+    const legacySettings = localStorage.getItem(LOCAL_STORAGE_KEY + '_settings');
+
+    const parsedTrips: Trip[] = legacyTrips ? JSON.parse(legacyTrips) : INITIAL_TRIPS;
+    const normalizedTrips = (Array.isArray(parsedTrips) && parsedTrips.length > 0 ? parsedTrips : INITIAL_TRIPS).map(t => {
+      if (t.imageUrl?.includes('/src/assets/images/trip_beach_maragogi')) {
+        return { ...t, imageUrl: '/images/trips/maragogi.jpg' };
+      }
+      if (t.imageUrl?.includes('/src/assets/images/trip_cultural_colonial')) {
+        return { ...t, imageUrl: '/images/trips/colonial.jpg' };
+      }
+      if (t.imageUrl?.includes('/src/assets/images/trip_adventure_waterfall')) {
+        return { ...t, imageUrl: '/images/trips/aventura.jpg' };
+      }
+      return t;
+    });
+
+    const parsedProducts: Product[] = legacyProducts ? JSON.parse(legacyProducts) : INITIAL_PRODUCTS;
+    const normalizedProducts = (Array.isArray(parsedProducts) && parsedProducts.length > 0 ? parsedProducts : INITIAL_PRODUCTS).map(p => {
+      const initialMatch = INITIAL_PRODUCTS.find(ip => ip.id === p.id);
+      if (p.imageUrl?.includes('unsplash.com') || !p.imageUrl || p.imageUrl.includes('404')) {
+        return { ...p, imageUrl: initialMatch?.imageUrl || '/images/products/bone.jpg' };
+      }
+      return p;
+    });
+
+    const parsedSettings: AgencySettings = legacySettings ? JSON.parse(legacySettings) : INITIAL_SETTINGS;
+    if (parsedSettings.agencyName?.includes('DINHO TOUR')) {
+      parsedSettings.agencyName = 'Raon System — Gestão de Viagens';
+    }
+    if (parsedSettings.logoUrl?.includes('/src/assets/images')) {
+      parsedSettings.logoUrl = '/images/logo.jpg';
+    }
+
+    return {
+      trips: normalizedTrips,
+      travelers: legacyTravelers ? JSON.parse(legacyTravelers) : INITIAL_TRAVELERS,
+      registrations: legacyRegs ? JSON.parse(legacyRegs) : INITIAL_REGISTRATIONS,
+      payments: legacyPayments ? JSON.parse(legacyPayments) : INITIAL_PAYMENTS,
+      expenses: legacyExpenses ? JSON.parse(legacyExpenses) : INITIAL_EXPENSES,
+      partners: legacyPartners ? JSON.parse(legacyPartners) : INITIAL_PARTNERS,
+      products: normalizedProducts,
+      coordinators: legacyCoords ? JSON.parse(legacyCoords) : [],
+      auditLogs: legacyAudit ? JSON.parse(legacyAudit) : INITIAL_AUDIT_LOGS,
+      settings: parsedSettings,
+    };
+  } catch {
+    return {
+      trips: INITIAL_TRIPS,
+      travelers: INITIAL_TRAVELERS,
+      registrations: INITIAL_REGISTRATIONS,
+      payments: INITIAL_PAYMENTS,
+      expenses: INITIAL_EXPENSES,
+      partners: INITIAL_PARTNERS,
+      products: INITIAL_PRODUCTS,
+      coordinators: [],
+      auditLogs: INITIAL_AUDIT_LOGS,
+      settings: INITIAL_SETTINGS,
+    };
+  }
+};
+
+const createEmptyWorkspace = (agency?: Partial<AgencyAccount>): AgencyWorkspaceData => ({
+  trips: [],
+  travelers: [],
+  registrations: [],
+  payments: [],
+  expenses: [],
+  partners: [],
+  products: [],
+  coordinators: [],
+  auditLogs: [
+    {
+      id: generateId(),
+      timestamp: new Date().toISOString(),
+      action: 'Criação de Conta SaaS',
+      entityType: 'agency',
+      entityId: agency?.id || 'agency',
+      details: `Conta da agência iniciada por ${agency?.ownerName || 'Proprietário'}.`,
+      user: agency?.ownerName || 'Sistema Raon',
+      userRole: 'agency_admin',
+    },
+  ],
+  settings: {
+    agencyName: agency?.agencyName || '',
+    documentType: agency?.documentType || 'CNPJ',
+    cnpj: agency?.documentNumber || '',
+    phone: agency?.contactPhone || agency?.ownerPhone || '',
+    whatsapp: agency?.contactPhone || agency?.ownerPhone || '',
+    email: agency?.contactEmail || agency?.ownerEmail || '',
+    address: agency?.address || '',
+    addressNumber: agency?.addressNumber || '',
+    city: agency?.city || '',
+    state: agency?.state || '',
+    pixKey: '',
+    pixKeyType: 'CNPJ',
+    bankName: '',
+    bankAccount: '',
+    logoUrl: agency?.logoUrl || '',
+    termsAndConditions: '',
+    pendingReservationExpirationHours: 48,
+    useSupabase: false,
+  },
+});
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [activeMenu, setActiveMenu] = useState<ActiveMenu>('dashboard');
+  const [authScreen, setAuthScreen] = useState<'login' | 'checkout'>('login');
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [publicTripSlug, setPublicTripSlug] = useState<string | null>(null);
   const [publicCheckinSlug, setPublicCheckinSlug] = useState<string | null>(null);
 
-  // Auth State
+  // Auth State (Starts on SaaS Login screen unless an active session is saved)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem('dinho_tour_user');
-    if (saved === 'logged_out') {
+    try {
+      const saved = localStorage.getItem(SAAS_SESSION_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as UserProfile;
+        if (parsed && parsed.id && parsed.role) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return null;
+  });
+
+  const isLoggedIn = !!currentUser;
+  const isRaonAdmin = currentUser?.role === 'raon_admin';
+  const canAccessFinancial = currentUser?.role !== 'raon_admin';
+
+  const [activeMenu, setActiveMenuState] = useState<ActiveMenu>(() =>
+    currentUser?.role === 'raon_admin' ? 'saas_agencies' : 'dashboard'
+  );
+
+  const setActiveMenu = (menu: ActiveMenu) => {
+    if (menu === 'financial' && !canAccessFinancial) {
+      return;
+    }
+    if (menu === 'saas_agencies' && !isRaonAdmin) {
+      return;
+    }
+    setActiveMenuState(menu);
+  };
+
+  // Raon Admin master password hash (null until first-run setup or password claim)
+  const [raonAdminPasswordHash, setRaonAdminPasswordHash] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(RAON_ADMIN_PWD_KEY) || null;
+    } catch {
       return null;
     }
-    if (saved) {
-      try {
-        const u = JSON.parse(saved);
-        if (u.name === 'Dinho Oliveira' || !u.name) {
-          u.name = 'Raon admin';
-          u.email = 'somosraon@gmail.com';
-        }
-        return u;
-      } catch {}
-    }
-    return INITIAL_USER;
-  });
-  const isLoggedIn = !!currentUser;
-
-  const [coordinators, setCoordinators] = useState<Coordinator[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_coordinators');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
   });
 
-  // Domain Collections with Local Storage hydration
-  const [trips, setTrips] = useState<Trip[]>(() => {
+  // SaaS Config (editable by Raon Admin) — auto-migrate v1/v2/v3 saved config to v4
+  const [saasConfig, setSaasConfig] = useState<SaaSPlatformConfig>(() => {
     try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_trips');
+      const saved = localStorage.getItem(SAAS_CONFIG_KEY);
       if (saved) {
-        const parsed: Trip[] = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map(t => {
-            if (t.imageUrl?.includes('/src/assets/images/trip_beach_maragogi')) {
-              return { ...t, imageUrl: '/images/trips/maragogi.jpg' };
-            }
-            if (t.imageUrl?.includes('/src/assets/images/trip_cultural_colonial')) {
-              return { ...t, imageUrl: '/images/trips/colonial.jpg' };
-            }
-            if (t.imageUrl?.includes('/src/assets/images/trip_adventure_waterfall')) {
-              return { ...t, imageUrl: '/images/trips/aventura.jpg' };
-            }
-            return t;
+        const parsed: SaaSPlatformConfig = JSON.parse(saved);
+        if (!parsed.configVersion || parsed.configVersion < 4) {
+          return {
+            ...INITIAL_SAAS_CONFIG,
+            ...parsed,
+            configVersion: 4,
+            supportWhatsapp: INITIAL_SAAS_CONFIG.supportWhatsapp,
+            bankInfo: INITIAL_SAAS_CONFIG.bankInfo,
+            checkoutHeadline: INITIAL_SAAS_CONFIG.checkoutHeadline,
+            checkoutSubheadline: INITIAL_SAAS_CONFIG.checkoutSubheadline,
+            plans: INITIAL_SAAS_CONFIG.plans,
+          };
+        }
+        return parsed;
+      }
+    } catch {}
+    return INITIAL_SAAS_CONFIG;
+  });
+
+  // SaaS Notifications (stored locally + synced with server /api/saas/admin-feed)
+  const [saasNotifications, setSaasNotifications] = useState<SaaSNotification[]>(() => {
+    try {
+      const saved = localStorage.getItem('raon_saas_notifications_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  // Registered Agencies
+  const [agencies, setAgencies] = useState<AgencyAccount[]>(() => {
+    try {
+      const saved = localStorage.getItem(SAAS_AGENCIES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [INITIAL_DEMO_AGENCY];
+  });
+
+  // Multi-Tenant Workspaces keyed by Agency ID
+  const [workspacesByAgencyId, setWorkspacesByAgencyId] = useState<Record<string, AgencyWorkspaceData>>(() => {
+    try {
+      const saved = localStorage.getItem(SAAS_WORKSPACES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return {
+      [INITIAL_DEMO_AGENCY.id]: createDemoWorkspace(),
+    };
+  });
+
+  // Which agency Raon Admin is currently viewing
+  const [viewingAgencyId, setViewingAgencyId] = useState<string>(() => {
+    return agencies[0]?.id || INITIAL_DEMO_AGENCY.id;
+  });
+
+  // Sync demo agency password hash lazily if empty
+  useEffect(() => {
+    const demo = agencies.find(a => a.id === INITIAL_DEMO_AGENCY.id);
+    if (demo && !demo.passwordHash) {
+      hashSecret('admin').then(h => {
+        setAgencies(prev =>
+          prev.map(a => (a.id === INITIAL_DEMO_AGENCY.id && !a.passwordHash ? { ...a, passwordHash: h } : a))
+        );
+      });
+    }
+  }, []);
+
+  // Persist SaaS states
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAAS_AGENCIES_KEY, JSON.stringify(agencies));
+    } catch (e) { console.error(e); }
+  }, [agencies]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAAS_WORKSPACES_KEY, JSON.stringify(workspacesByAgencyId));
+    } catch (e) { console.error(e); }
+  }, [workspacesByAgencyId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAAS_CONFIG_KEY, JSON.stringify(saasConfig));
+    } catch (e) { console.error(e); }
+  }, [saasConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('raon_saas_notifications_v1', JSON.stringify(saasNotifications));
+    } catch (e) { console.error(e); }
+  }, [saasNotifications]);
+
+  // Sync live SaaS accounts & purchase notifications from server for Raon Admin
+  const refreshSaasAdminFeed = async () => {
+    try {
+      const res = await fetch('/api/saas/admin-feed');
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data) return;
+
+      if (Array.isArray(data.agencies) && data.agencies.length > 0) {
+        const serverAgencies = data.agencies as AgencyAccount[];
+        setAgencies(prev => {
+          const byId = new Map<string, AgencyAccount>();
+          prev.forEach(a => byId.set(a.id, a));
+          serverAgencies.forEach(sa => {
+            const local = byId.get(sa.id);
+            byId.set(sa.id, {
+              ...(local || {}),
+              ...sa,
+              passwordHash: local?.passwordHash || '',
+            });
           });
-        }
-      }
-      return INITIAL_TRIPS;
-    } catch {
-      return INITIAL_TRIPS;
-    }
-  });
+          return Array.from(byId.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
 
-  const [travelers, setTravelers] = useState<Traveler[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_travelers');
-      return saved ? JSON.parse(saved) : INITIAL_TRAVELERS;
-    } catch {
-      return INITIAL_TRAVELERS;
-    }
-  });
-
-  const [registrations, setRegistrations] = useState<TripRegistration[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_registrations');
-      return saved ? JSON.parse(saved) : INITIAL_REGISTRATIONS;
-    } catch {
-      return INITIAL_REGISTRATIONS;
-    }
-  });
-
-  const [payments, setPayments] = useState<RegistrationPayment[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_payments');
-      return saved ? JSON.parse(saved) : INITIAL_PAYMENTS;
-    } catch {
-      return INITIAL_PAYMENTS;
-    }
-  });
-
-  const [expenses, setExpenses] = useState<Expense[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_expenses');
-      return saved ? JSON.parse(saved) : INITIAL_EXPENSES;
-    } catch {
-      return INITIAL_EXPENSES;
-    }
-  });
-
-  const [partners, setPartners] = useState<Partner[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_partners');
-      return saved ? JSON.parse(saved) : INITIAL_PARTNERS;
-    } catch {
-      return INITIAL_PARTNERS;
-    }
-  });
-
-  const [products, setProducts] = useState<Product[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_products');
-      if (saved) {
-        const parsed: Product[] = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // If stored products have external unsplash URLs or broken images, migrate them to local bundled images
-          return parsed.map(p => {
-            const initialMatch = INITIAL_PRODUCTS.find(ip => ip.id === p.id);
-            if (p.imageUrl?.includes('unsplash.com') || !p.imageUrl || p.imageUrl.includes('404')) {
-              return { ...p, imageUrl: initialMatch?.imageUrl || '/images/products/bone.jpg' };
+        setWorkspacesByAgencyId(prev => {
+          let changed = false;
+          const next = { ...prev };
+          serverAgencies.forEach(sa => {
+            if (!next[sa.id]) {
+              next[sa.id] = createEmptyWorkspace(sa);
+              changed = true;
             }
-            return p;
           });
-        }
+          return changed ? next : prev;
+        });
       }
-      return INITIAL_PRODUCTS;
-    } catch {
-      return INITIAL_PRODUCTS;
-    }
-  });
 
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_audit');
-      return saved ? JSON.parse(saved) : INITIAL_AUDIT_LOGS;
-    } catch {
-      return INITIAL_AUDIT_LOGS;
-    }
-  });
-
-  const [settings, setSettings] = useState<AgencySettings>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY + '_settings');
-      if (saved) {
-        const s = JSON.parse(saved);
-        if (s.agencyName?.includes('DINHO TOUR')) {
-          s.agencyName = 'Raon System — Gestão de Viagens';
-        }
-        if (s.logoUrl?.includes('/src/assets/images')) {
-          s.logoUrl = '/images/logo.jpg';
-        }
-        return s;
+      if (Array.isArray(data.notifications)) {
+        setSaasNotifications(prev => {
+          const serverMap = new Map<string, SaaSNotification>();
+          (data.notifications as SaaSNotification[]).forEach(n => serverMap.set(n.id, n));
+          prev.forEach(ln => {
+            if (!serverMap.has(ln.id)) serverMap.set(ln.id, ln);
+          });
+          return Array.from(serverMap.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
       }
-      return INITIAL_SETTINGS;
     } catch {
-      return INITIAL_SETTINGS;
+      // ignore transient network errors
     }
-  });
+  };
+
+  useEffect(() => {
+    if (!isRaonAdmin) return;
+    refreshSaasAdminFeed();
+    const timer = setInterval(() => {
+      refreshSaasAdminFeed();
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [isRaonAdmin]);
+
+  const markSaasNotificationsRead = async (notifId?: string) => {
+    setSaasNotifications(prev =>
+      prev.map(n => (!notifId || n.id === notifId ? { ...n, read: true } : n))
+    );
+    try {
+      await fetch('/api/saas/notifications/mark-read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: notifId || '' }),
+      });
+    } catch {}
+  };
+
+  // Resolve public link owning agency (so public ?viagem=slug or ?portal=slug always opens the right agency!)
+  const targetPublicSlug = publicCheckinSlug || publicTripSlug;
+  const publicOwnerAgencyId = targetPublicSlug
+    ? Object.keys(workspacesByAgencyId).find(agId =>
+        workspacesByAgencyId[agId]?.trips?.some(t => t.slug === targetPublicSlug)
+      )
+    : undefined;
+
+  const activeWorkspaceId =
+    publicOwnerAgencyId ||
+    (isRaonAdmin ? viewingAgencyId : currentUser?.agencyId) ||
+    agencies[0]?.id ||
+    INITIAL_DEMO_AGENCY.id;
+
+  const activeWorkspace: AgencyWorkspaceData =
+    workspacesByAgencyId[activeWorkspaceId] || createEmptyWorkspace();
+
+  const currentAgency =
+    agencies.find(a => a.id === activeWorkspaceId) ||
+    agencies.find(a => a.id === currentUser?.agencyId) ||
+    null;
+
+  // Plan Capabilities:
+  // Plano Mensal Sem Implantação: sem escolha de poltrona pelo passageiro, sem Loja Virtual e sem cadastro de Fornecedores.
+  // Plano Mensal + Implantação e Aplicativo Próprio Personalizado: acesso completo ao público, poltronas, loja e fornecedores.
+  const isSelfServicePlan = currentAgency?.planId === 'mensal_sem_implantacao';
+  const planCapabilities: PlanCapabilities = {
+    planId: currentAgency?.planId || 'mensal_com_implantacao',
+    allowPassengerSeatMap: !isSelfServicePlan,
+    allowStore: !isSelfServicePlan,
+    allowPartners: !isSelfServicePlan,
+    allowPublicAccess: true,
+  };
+
+  const unreadNotificationsCount = saasNotifications.filter(n => !n.read).length;
+
+  const needsAgencyOnboarding = Boolean(
+    currentUser?.role === 'agency_admin' &&
+      currentAgency &&
+      !currentAgency.hasCompletedOnboarding
+  );
+
+  // Scoped tenant getters
+  const trips = activeWorkspace.trips;
+  const travelers = activeWorkspace.travelers;
+  const registrations = activeWorkspace.registrations;
+  const payments = activeWorkspace.payments;
+  const expenses = activeWorkspace.expenses;
+  const partners = activeWorkspace.partners;
+  const products = activeWorkspace.products;
+  const coordinators = activeWorkspace.coordinators;
+  const auditLogs = activeWorkspace.auditLogs;
+  const settings = activeWorkspace.settings;
+
+  // Scoped tenant setters (preserve exact React Dispatch API for all handlers!)
+  const updateActiveWorkspaceField = <K extends keyof AgencyWorkspaceData>(
+    key: K,
+    valueOrUpdater: React.SetStateAction<AgencyWorkspaceData[K]>
+  ) => {
+    setWorkspacesByAgencyId(prev => {
+      const current = prev[activeWorkspaceId] || createEmptyWorkspace();
+      const currentVal = current[key];
+      const nextVal =
+        typeof valueOrUpdater === 'function'
+          ? (valueOrUpdater as (prevState: AgencyWorkspaceData[K]) => AgencyWorkspaceData[K])(currentVal)
+          : valueOrUpdater;
+      return {
+        ...prev,
+        [activeWorkspaceId]: {
+          ...current,
+          [key]: nextVal,
+        },
+      };
+    });
+  };
+
+  const setTrips: React.Dispatch<React.SetStateAction<Trip[]>> = v => updateActiveWorkspaceField('trips', v);
+  const setTravelers: React.Dispatch<React.SetStateAction<Traveler[]>> = v => updateActiveWorkspaceField('travelers', v);
+  const setRegistrations: React.Dispatch<React.SetStateAction<TripRegistration[]>> = v =>
+    updateActiveWorkspaceField('registrations', v);
+  const setPayments: React.Dispatch<React.SetStateAction<RegistrationPayment[]>> = v =>
+    updateActiveWorkspaceField('payments', v);
+  const setExpenses: React.Dispatch<React.SetStateAction<Expense[]>> = v =>
+    updateActiveWorkspaceField('expenses', v);
+  const setPartners: React.Dispatch<React.SetStateAction<Partner[]>> = v =>
+    updateActiveWorkspaceField('partners', v);
+  const setProducts: React.Dispatch<React.SetStateAction<Product[]>> = v =>
+    updateActiveWorkspaceField('products', v);
+  const setCoordinators: React.Dispatch<React.SetStateAction<Coordinator[]>> = v =>
+    updateActiveWorkspaceField('coordinators', v);
+  const setAuditLogs: React.Dispatch<React.SetStateAction<AuditLog[]>> = v =>
+    updateActiveWorkspaceField('auditLogs', v);
+  const setSettings: React.Dispatch<React.SetStateAction<AgencySettings>> = v =>
+    updateActiveWorkspaceField('settings', v);
 
   const [supabaseStatus, setSupabaseStatus] = useState<{ connected: boolean; message: string; checked: boolean }>({
     connected: false,
@@ -399,7 +761,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     checked: false,
   });
 
-  // Check URL parameters for public page access (e.g. ?viagem=slug, ?public=slug, ?portal=slug, ?viajante=slug, ?checkin=slug, ?embarque=slug)
+  // Check URL parameters for public page access
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const portalSlug = params.get('portal') || params.get('viajante') || params.get('checkin') || params.get('embarque');
@@ -418,75 +780,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (tripSlug) {
       setPublicTripSlug(tripSlug);
     }
-  }, []);
-
-  // Save changes to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_trips', JSON.stringify(trips));
-    } catch (e) { console.error(e); }
-  }, [trips]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_travelers', JSON.stringify(travelers));
-    } catch (e) { console.error(e); }
-  }, [travelers]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_registrations', JSON.stringify(registrations));
-    } catch (e) { console.error(e); }
-  }, [registrations]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_payments', JSON.stringify(payments));
-    } catch (e) { console.error(e); }
-  }, [payments]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_expenses', JSON.stringify(expenses));
-    } catch (e) { console.error(e); }
-  }, [expenses]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_partners', JSON.stringify(partners));
-    } catch (e) { console.error(e); }
-  }, [partners]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_products', JSON.stringify(products));
-    } catch (e) { console.error(e); }
-  }, [products]);
-
-  // Ensure products list is never left empty if initialized with empty cache
-  useEffect(() => {
-    if (products.length === 0) {
-      setProducts(INITIAL_PRODUCTS);
+    const wantCheckout = params.get('assinar') || params.get('planos') || params.get('quero-ser-cliente');
+    if (wantCheckout !== null) {
+      setAuthScreen('checkout');
     }
-  }, [products.length]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_audit', JSON.stringify(auditLogs));
-    } catch (e) { console.error(e); }
-  }, [auditLogs]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_coordinators', JSON.stringify(coordinators));
-    } catch (e) { console.error(e); }
-  }, [coordinators]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY + '_settings', JSON.stringify(settings));
-    } catch (e) { console.error(e); }
-  }, [settings]);
+  }, []);
 
   // Check Supabase if configured
   const checkSupabase = async (url?: string, key?: string) => {
@@ -533,125 +831,720 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       userCpf: actor?.cpf,
       userRole: actor?.role,
     };
-    setAuditLogs(prev => [newLog, ...prev.slice(0, 499)]); // keep latest 500
+    setAuditLogs(prev => [newLog, ...prev.slice(0, 499)]);
   };
 
-  // Auth (Admin Geral por E-mail ou Coordenador por CPF + senha "admin")
-  const login = (
+  const selectAgencyForAdmin = (agencyId: string, targetMenu: ActiveMenu = 'dashboard') => {
+    if (!isRaonAdmin) return;
+    setViewingAgencyId(agencyId);
+    setSelectedTripId(null);
+    if (targetMenu === 'financial') {
+      setActiveMenuState('dashboard');
+    } else {
+      setActiveMenuState(targetMenu);
+    }
+  };
+
+  const getAgencyStats = (agencyId: string) => {
+    const ws = workspacesByAgencyId[agencyId];
+    if (!ws) {
+      return {
+        tripsCount: 0,
+        publishedTripsCount: 0,
+        travelersCount: 0,
+        registrationsCount: 0,
+        coordinatorsCount: 0,
+        partnersCount: 0,
+      };
+    }
+    return {
+      tripsCount: ws.trips.length,
+      publishedTripsCount: ws.trips.filter(t => t.status === 'publicada').length,
+      travelersCount: ws.travelers.length,
+      registrationsCount: ws.registrations.filter(r => r.status !== 'cancelled').length,
+      coordinatorsCount: ws.coordinators.length,
+      partnersCount: ws.partners.length,
+    };
+  };
+
+  const updateSaasConfig = (patch: Partial<SaaSPlatformConfig>) => {
+    if (!isRaonAdmin) return;
+    setSaasConfig(prev => ({ ...prev, ...patch }));
+  };
+
+  const setupRaonAdminPassword = async (newPassword: string): Promise<{ success: boolean; message: string }> => {
+    const clean = newPassword.trim();
+    if (clean.length < 4) {
+      return { success: false, message: 'A senha deve ter pelo menos 4 caracteres.' };
+    }
+    const hashed = await hashSecret(clean);
+    localStorage.setItem(RAON_ADMIN_PWD_KEY, hashed);
+    setRaonAdminPasswordHash(hashed);
+    return { success: true, message: 'Senha mestra do Raon Admin configurada com segurança!' };
+  };
+
+  const resetPasswordByEmail = async (
+    email: string,
+    verificationPhoneOrDoc: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const normEmail = email.trim().toLowerCase();
+    const cleanVerify = verificationPhoneOrDoc.replace(/\D/g, '');
+    const cleanPass = newPassword.trim();
+
+    if (!normEmail.includes('@')) {
+      return { success: false, message: 'Informe um e-mail válido.' };
+    }
+    if (cleanPass.length < 4) {
+      return { success: false, message: 'A nova senha deve ter pelo menos 4 caracteres.' };
+    }
+
+    // Check Raon Admin recovery
+    if (normEmail === INITIAL_USER.email?.toLowerCase()) {
+      const adminPhoneClean = saasConfig.supportWhatsapp.replace(/\D/g, '');
+      const adminPixClean = saasConfig.pixKey.replace(/\D/g, '');
+      if (
+        cleanVerify.length < 4 ||
+        (cleanVerify !== adminPhoneClean.slice(-cleanVerify.length) &&
+          cleanVerify !== adminPhoneClean &&
+          cleanVerify !== adminPixClean)
+      ) {
+        return {
+          success: false,
+          message: 'Confirme o WhatsApp oficial ou CNPJ da Raon para redefinir a senha mestra.',
+        };
+      }
+      const hashed = await hashSecret(cleanPass);
+      localStorage.setItem(RAON_ADMIN_PWD_KEY, hashed);
+      setRaonAdminPasswordHash(hashed);
+      return { success: true, message: 'Senha do Raon Admin redefinida! Já pode fazer login.' };
+    }
+
+    // Check Agency Owner account recovery
+    const agency = agencies.find(
+      a => a.ownerEmail.toLowerCase() === normEmail || a.contactEmail.toLowerCase() === normEmail
+    );
+    if (!agency) {
+      return { success: false, message: 'Nenhuma agência encontrada com este e-mail.' };
+    }
+
+    const ownerPhoneClean = (agency.ownerPhone || '').replace(/\D/g, '');
+    const contactPhoneClean = (agency.contactPhone || '').replace(/\D/g, '');
+    const docClean = (agency.documentNumber || '').replace(/\D/g, '');
+
+    const matchesPhoneOrDoc =
+      cleanVerify.length >= 4 &&
+      (ownerPhoneClean.endsWith(cleanVerify) ||
+        ownerPhoneClean === cleanVerify ||
+        contactPhoneClean.endsWith(cleanVerify) ||
+        (docClean && docClean === cleanVerify));
+
+    if (!matchesPhoneOrDoc) {
+      return {
+        success: false,
+        message: 'Os últimos dígitos do telefone/WhatsApp ou CNPJ/CPF não conferem com o cadastro.',
+      };
+    }
+
+    const hashed = await hashSecret(cleanPass);
+    setAgencies(prev => prev.map(a => (a.id === agency.id ? { ...a, passwordHash: hashed } : a)));
+    return {
+      success: true,
+      message: 'Senha redefinida com sucesso! Utilize seu e-mail e a nova senha para entrar.',
+    };
+  };
+
+  // Register a new SaaS agency from the "Quero ser cliente" Checkout page
+  const registerSaaSAgency = async (data: {
+    ownerName: string;
+    ownerEmail: string;
+    ownerPhone: string;
+    password: string;
+    planId: string;
+    paymentMethod: PaymentMethod;
+    autoLogin?: boolean;
+    verifiedMercadoPagoId?: string;
+    pendingMercadoPagoId?: string;
+  }): Promise<{ success: boolean; agency?: AgencyAccount; message: string }> => {
+    const emailNorm = data.ownerEmail.trim().toLowerCase();
+    if (!data.ownerName.trim() || data.ownerName.trim().length < 2) {
+      return { success: false, message: 'Informe seu nome completo.' };
+    }
+    if (!emailNorm || !emailNorm.includes('@')) {
+      return { success: false, message: 'Informe um e-mail válido para acesso.' };
+    }
+    if (emailNorm === INITIAL_USER.email?.toLowerCase()) {
+      return { success: false, message: 'Este e-mail pertence ao administrador geral da plataforma.' };
+    }
+    const existing = agencies.find(a => a.ownerEmail.toLowerCase() === emailNorm);
+    if (existing) {
+      return {
+        success: false,
+        message: 'Já existe uma conta de agência cadastrada com este e-mail. Use "Já sou cliente" ou "Esqueci minha senha".',
+      };
+    }
+    if (!data.password || data.password.trim().length < 4) {
+      return { success: false, message: 'Crie uma senha com pelo menos 4 caracteres.' };
+    }
+
+    const plan = saasConfig.plans.find(p => p.id === data.planId) || saasConfig.plans[0];
+    const agencyId = `ag_${generateId()}`;
+    const passwordHash = await hashSecret(data.password);
+    const now = new Date().toISOString();
+    const isVerifiedMP = Boolean(data.verifiedMercadoPagoId?.trim());
+    const isBoleto = data.paymentMethod === 'Boleto';
+    // Boleto NEVER activates immediately until payment is actually received/approved
+    const isAutoActive = isBoleto
+      ? isVerifiedMP
+      : isVerifiedMP || saasConfig.autoActivateOnCheckout;
+
+    const newAgency: AgencyAccount = {
+      id: agencyId,
+      ownerName: data.ownerName.trim(),
+      ownerEmail: emailNorm,
+      ownerPhone: data.ownerPhone.trim(),
+      passwordHash,
+      agencyName: '',
+      documentType: 'CNPJ',
+      documentNumber: '',
+      contactEmail: emailNorm,
+      contactPhone: data.ownerPhone.trim(),
+      city: '',
+      state: '',
+      hasCompletedOnboarding: false,
+      subscriptionStatus: isAutoActive ? 'active' : 'pending_payment',
+      planId: plan.id,
+      planName: plan.name,
+      planAmount: plan.price,
+      paymentMethod: data.paymentMethod,
+      mercadoPagoPaymentId:
+        data.verifiedMercadoPagoId?.trim() || data.pendingMercadoPagoId?.trim() || undefined,
+      paidAt: isAutoActive ? now : undefined,
+      createdAt: now,
+    };
+
+    const emptyWs = createEmptyWorkspace(newAgency);
+    setAgencies(prev => [newAgency, ...prev]);
+    setWorkspacesByAgencyId(prev => ({
+      ...prev,
+      [agencyId]: emptyWs,
+    }));
+
+    // Create local notification + sync to server so Raon Admin sees it immediately across sessions
+    const localNotif: SaaSNotification = {
+      id: `notif_${generateId()}`,
+      type: newAgency.subscriptionStatus === 'active' ? 'purchase_approved' : 'boleto_pending',
+      title:
+        newAgency.subscriptionStatus === 'active'
+          ? `Nova Compra Aprovada — ${plan.name}`
+          : `Novo Pedido via Boleto — ${plan.name}`,
+      message:
+        newAgency.subscriptionStatus === 'active'
+          ? `${newAgency.ownerName} (${newAgency.ownerEmail}) assinou ${plan.name} via ${newAgency.paymentMethod} e já tem acesso ativo.`
+          : `${newAgency.ownerName} (${newAgency.ownerEmail}) gerou pedido em ${plan.name} via ${newAgency.paymentMethod}. Aguardando compensação.`,
+      agencyId: newAgency.id,
+      ownerName: newAgency.ownerName,
+      ownerEmail: newAgency.ownerEmail,
+      ownerPhone: newAgency.ownerPhone,
+      planId: newAgency.planId,
+      planName: newAgency.planName,
+      planAmount: newAgency.planAmount,
+      paymentMethod: newAgency.paymentMethod || 'Pix',
+      subscriptionStatus: newAgency.subscriptionStatus,
+      mercadoPagoPaymentId: newAgency.mercadoPagoPaymentId,
+      createdAt: now,
+      read: false,
+    };
+    setSaasNotifications(prev => [localNotif, ...prev]);
+
+    fetch('/api/saas/agencies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...newAgency,
+        passwordHash: undefined,
+      }),
+    }).catch(() => {});
+
+    if (isAutoActive && data.autoLogin) {
+      const ownerProfile: UserProfile = {
+        id: `owner_${agencyId}`,
+        name: newAgency.ownerName,
+        email: newAgency.ownerEmail,
+        role: 'agency_admin',
+        agencyId,
+      };
+      setCurrentUser(ownerProfile);
+      setActiveMenuState('dashboard');
+      setSelectedTripId(null);
+      localStorage.setItem(SAAS_SESSION_KEY, JSON.stringify(ownerProfile));
+    }
+
+    return {
+      success: true,
+      agency: newAgency,
+      message: isAutoActive
+        ? 'Pagamento aprovado! Agora conclua o cadastro da sua agência.'
+        : isBoleto
+        ? 'Boleto registrado! Assim que o pagamento do boleto for recebido e compensado, seu acesso ao aplicativo será liberado.'
+        : 'Pedido registrado! Aguardando confirmação de pagamento para liberar o acesso.',
+    };
+  };
+
+  // Complete first-access agency creation wizard
+  const completeAgencyOnboarding = (data: {
+    agencyName: string;
+    documentType: 'CNPJ' | 'CPF';
+    documentNumber: string;
+    contactEmail: string;
+    contactPhone: string;
+    city: string;
+    state: string;
+    address: string;
+    addressNumber?: string;
+    logoUrl?: string;
+    pixKey?: string;
+    pixKeyType?: AgencySettings['pixKeyType'];
+    bankName?: string;
+    bankAccount?: string;
+    termsAndConditions?: string;
+  }): { success: boolean; message: string } => {
+    if (!currentUser || currentUser.role !== 'agency_admin' || !currentUser.agencyId) {
+      return { success: false, message: 'Sessão de dono da agência inválida.' };
+    }
+
+    const cleanName = data.agencyName.trim();
+    if (cleanName.length < 2) {
+      return { success: false, message: 'Informe o nome da sua agência.' };
+    }
+
+    const cleanDoc = data.documentNumber.replace(/\D/g, '');
+    if (data.documentType === 'CNPJ' && !isValidCNPJ(cleanDoc)) {
+      return { success: false, message: 'Informe um CNPJ válido com 14 dígitos.' };
+    }
+    if (data.documentType === 'CPF' && !isValidCPF(cleanDoc)) {
+      return { success: false, message: 'Informe um CPF válido com 11 dígitos.' };
+    }
+
+    if (!data.contactEmail.trim().includes('@')) {
+      return { success: false, message: 'Informe um e-mail de contato válido para a agência.' };
+    }
+    if (data.contactPhone.replace(/\D/g, '').length < 10) {
+      return { success: false, message: 'Informe um telefone/WhatsApp válido com DDD.' };
+    }
+    if (!data.state.trim() || !data.city.trim()) {
+      return { success: false, message: 'Selecione o Estado e a Cidade da agência.' };
+    }
+
+    const formattedDoc = data.documentType === 'CNPJ' ? formatCNPJ(cleanDoc) : formatCPF(cleanDoc);
+    const agId = currentUser.agencyId;
+
+    setAgencies(prev =>
+      prev.map(a =>
+        a.id === agId
+          ? {
+              ...a,
+              agencyName: cleanName,
+              documentType: data.documentType,
+              documentNumber: formattedDoc,
+              contactEmail: data.contactEmail.trim(),
+              contactPhone: data.contactPhone.trim(),
+              city: data.city.trim(),
+              state: data.state.trim(),
+              address: data.address.trim(),
+              addressNumber: data.addressNumber?.trim() || '',
+              logoUrl: data.logoUrl || a.logoUrl || '',
+              hasCompletedOnboarding: true,
+            }
+          : a
+      )
+    );
+
+    setWorkspacesByAgencyId(prev => {
+      const ws = prev[agId] || createEmptyWorkspace();
+      return {
+        ...prev,
+        [agId]: {
+          ...ws,
+          settings: {
+            ...ws.settings,
+            agencyName: cleanName,
+            documentType: data.documentType,
+            cnpj: formattedDoc,
+            email: data.contactEmail.trim(),
+            phone: data.contactPhone.trim(),
+            whatsapp: data.contactPhone.trim(),
+            city: data.city.trim(),
+            state: data.state.trim(),
+            address: data.address.trim(),
+            addressNumber: data.addressNumber?.trim() || '',
+            logoUrl: data.logoUrl || ws.settings.logoUrl || '',
+            pixKey: data.pixKey?.trim() || '',
+            pixKeyType: data.pixKeyType || data.documentType,
+            bankName: data.bankName?.trim() || '',
+            bankAccount: data.bankAccount?.trim() || '',
+            termsAndConditions: data.termsAndConditions?.trim() || '',
+          },
+          auditLogs: [
+            {
+              id: generateId(),
+              timestamp: new Date().toISOString(),
+              action: 'Cadastro da Agência Concluído',
+              entityType: 'agency',
+              entityId: agId,
+              details: `Agência "${cleanName}" (${data.documentType}: ${formattedDoc}) criada em ${data.city}/${data.state}.`,
+              user: currentUser.name,
+              userRole: 'agency_admin',
+            },
+            ...ws.auditLogs,
+          ],
+        },
+      };
+    });
+
+    fetch(`/api/saas/agencies/${agId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agencyName: cleanName,
+        documentType: data.documentType,
+        documentNumber: formattedDoc,
+        contactEmail: data.contactEmail.trim(),
+        contactPhone: data.contactPhone.trim(),
+        city: data.city.trim(),
+        state: data.state.trim(),
+        address: data.address.trim(),
+        addressNumber: data.addressNumber?.trim() || '',
+        hasCompletedOnboarding: true,
+      }),
+    }).catch(() => {});
+
+    setActiveMenuState('dashboard');
+    setSelectedTripId(null);
+
+    return { success: true, message: `Agência "${cleanName}" criada com sucesso!` };
+  };
+
+  const updateAgencySubscriptionStatus = (agencyId: string, status: SubscriptionStatus) => {
+    if (!isRaonAdmin) return;
+    const paidTimestamp = new Date().toISOString();
+    setAgencies(prev =>
+      prev.map(a =>
+        a.id === agencyId
+          ? {
+              ...a,
+              subscriptionStatus: status,
+              paidAt: status === 'active' ? a.paidAt || paidTimestamp : a.paidAt,
+            }
+          : a
+      )
+    );
+    fetch(`/api/saas/agencies/${agencyId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subscriptionStatus: status,
+        paidAt: status === 'active' ? paidTimestamp : undefined,
+      }),
+    }).catch(() => {});
+  };
+
+  const deleteAgencyAccount = (agencyId: string): { success: boolean; message: string } => {
+    if (!isRaonAdmin) return { success: false, message: 'Apenas o Raon Admin pode remover agências.' };
+    if (agencyId === INITIAL_DEMO_AGENCY.id) {
+      return { success: false, message: 'A agência matriz de demonstração não pode ser excluída.' };
+    }
+    setAgencies(prev => prev.filter(a => a.id !== agencyId));
+    setWorkspacesByAgencyId(prev => {
+      const next = { ...prev };
+      delete next[agencyId];
+      return next;
+    });
+    fetch(`/api/saas/agencies/${agencyId}`, { method: 'DELETE' }).catch(() => {});
+    if (viewingAgencyId === agencyId) {
+      setViewingAgencyId(INITIAL_DEMO_AGENCY.id);
+    }
+    return { success: true, message: 'Agência removida do sistema.' };
+  };
+
+  // Multi-Tenant SaaS Auth (Raon Admin, Agency Owner, or Agency Coordinator by CPF)
+  const login = async (
     identifier?: string,
     password?: string,
     mode?: 'admin' | 'coordinator'
-  ): { success: boolean; message?: string } => {
+  ): Promise<{ success: boolean; message?: string; needsPayment?: boolean; pendingAgency?: AgencyAccount }> => {
     const rawId = (identifier || '').trim();
     const rawPass = (password || '').trim();
     const cleanCpf = rawId.replace(/\D/g, '');
     const isCpfAttempt =
       mode === 'coordinator' || (mode !== 'admin' && cleanCpf.length === 11 && !rawId.includes('@'));
 
+    // 1. Coordinator Login (by CPF across active agencies)
     if (isCpfAttempt) {
       if (cleanCpf.length !== 11) {
         return { success: false, message: 'Informe um CPF válido com 11 dígitos.' };
       }
-      const coord = coordinators.find(c => c.cpf.replace(/\D/g, '') === cleanCpf);
-      if (!coord) {
+
+      let matchedCoord: Coordinator | undefined;
+      let matchedAgency: AgencyAccount | undefined;
+
+      for (const ag of agencies) {
+        const ws = workspacesByAgencyId[ag.id];
+        const found = ws?.coordinators?.find(c => c.cpf.replace(/\D/g, '') === cleanCpf);
+        if (found) {
+          matchedCoord = found;
+          matchedAgency = ag;
+          break;
+        }
+      }
+
+      if (!matchedCoord || !matchedAgency) {
         return {
           success: false,
-          message: 'CPF não encontrado no cadastro de coordenadores. Solicite acesso ao Admin Geral.',
+          message: 'CPF não encontrado no cadastro de coordenadores. Solicite acesso ao responsável da sua agência.',
         };
       }
-      if (!coord.isActive) {
+      if (matchedAgency.subscriptionStatus !== 'active') {
         return {
           success: false,
-          message: 'Este acesso de coordenador está desativado pelo Admin Geral.',
+          message: 'A assinatura da agência vinculada está pendente ou suspensa no momento.',
+        };
+      }
+      if (!matchedCoord.isActive) {
+        return {
+          success: false,
+          message: 'Este acesso de coordenador está desativado.',
         };
       }
       if (rawPass !== 'admin') {
         return {
           success: false,
-          message: 'Senha incorreta. Para coordenadores, utilize a senha "admin".',
+          message: 'Senha incorreta. Para coordenadores, utilize a senha padrão "admin".',
         };
       }
 
       const operatorUser: UserProfile = {
-        id: coord.id,
-        name: coord.fullName,
-        cpf: coord.cpf,
-        email: coord.email,
+        id: matchedCoord.id,
+        name: matchedCoord.fullName,
+        cpf: matchedCoord.cpf,
+        email: matchedCoord.email,
         role: 'operador',
-        avatar: coord.photoUrl,
+        agencyId: matchedAgency.id,
+        avatar: matchedCoord.photoUrl,
       };
       setCurrentUser(operatorUser);
-      setActiveMenu('dashboard');
+      setActiveMenuState('dashboard');
       setSelectedTripId(null);
-      localStorage.setItem('dinho_tour_user', JSON.stringify(operatorUser));
-      logAction(
-        'Acesso ao Sistema',
-        'coordinator',
-        coord.id,
-        `Coordenador "${coord.fullName}" (CPF ${formatCPF(coord.cpf)}) entrou no sistema.`,
-        operatorUser
-      );
+      localStorage.setItem(SAAS_SESSION_KEY, JSON.stringify(operatorUser));
+
+      // Log inside the coordinator's agency workspace
+      const ws = workspacesByAgencyId[matchedAgency.id] || createEmptyWorkspace();
+      const loginLog: AuditLog = {
+        id: generateId(),
+        timestamp: new Date().toISOString(),
+        action: 'Acesso ao Sistema',
+        entityType: 'coordinator',
+        entityId: matchedCoord.id,
+        details: `Coordenador "${matchedCoord.fullName}" (CPF ${formatCPF(matchedCoord.cpf)}) entrou no sistema.`,
+        user: operatorUser.name,
+        userCpf: operatorUser.cpf,
+        userRole: 'operador',
+      };
+      setWorkspacesByAgencyId(prev => ({
+        ...prev,
+        [matchedAgency!.id]: {
+          ...ws,
+          auditLogs: [loginLog, ...ws.auditLogs.slice(0, 499)],
+        },
+      }));
+
       return { success: true };
     }
 
-    // Admin Geral login
-    const allowedEmails = [
-      INITIAL_USER.email?.toLowerCase(),
-      settings.email?.toLowerCase(),
-    ].filter(Boolean);
+    // 2. Raon Admin Master Login (somosraon@gmail.com)
+    const normalizedEmail = rawId.toLowerCase();
+    if (normalizedEmail === INITIAL_USER.email?.toLowerCase()) {
+      if (!raonAdminPasswordHash) {
+        return {
+          success: false,
+          message: 'Primeiro acesso do Raon Admin: defina sua senha mestra logo abaixo antes de entrar.',
+        };
+      }
+      const attemptHash = await hashSecret(rawPass);
+      if (attemptHash !== raonAdminPasswordHash) {
+        return {
+          success: false,
+          message: 'Senha incorreta para o Raon Admin.',
+        };
+      }
 
-    if (!rawId || !allowedEmails.includes(rawId.toLowerCase())) {
-      return {
-        success: false,
-        message: 'E-mail de Admin Geral não reconhecido. Para coordenadores, use a aba Coordenador (CPF).',
+      const raonAdminUser: UserProfile = {
+        ...INITIAL_USER,
+        role: 'raon_admin',
+        agencyId: agencies[0]?.id || INITIAL_DEMO_AGENCY.id,
       };
+      setCurrentUser(raonAdminUser);
+      setViewingAgencyId(agencies[0]?.id || INITIAL_DEMO_AGENCY.id);
+      setActiveMenuState('saas_agencies');
+      setSelectedTripId(null);
+      localStorage.setItem(SAAS_SESSION_KEY, JSON.stringify(raonAdminUser));
+      return { success: true };
     }
 
-    if (!rawPass || (rawPass !== 'admin' && rawPass !== '••••••••')) {
-      return {
-        success: false,
-        message: 'Senha incorreta para o Admin Geral.',
-      };
-    }
-
-    const adminUser: UserProfile = { ...INITIAL_USER };
-    setCurrentUser(adminUser);
-    setActiveMenu('dashboard');
-    setSelectedTripId(null);
-    localStorage.setItem('dinho_tour_user', JSON.stringify(adminUser));
-    logAction(
-      'Acesso ao Sistema',
-      'setting',
-      adminUser.id,
-      `Administrador Geral "${adminUser.name}" entrou no sistema.`,
-      adminUser
+    // 3. Agency Owner Login (SaaS Customer)
+    const agency = agencies.find(
+      a =>
+        a.ownerEmail.toLowerCase() === normalizedEmail ||
+        (a.contactEmail && a.contactEmail.toLowerCase() === normalizedEmail)
     );
+
+    if (!agency) {
+      return {
+        success: false,
+        message: 'E-mail ou login não cadastrado. Clique em "Quero ser cliente" para assinar e criar sua agência.',
+      };
+    }
+
+    const attemptHash = await hashSecret(rawPass);
+    if (!agency.passwordHash || attemptHash !== agency.passwordHash) {
+      return {
+        success: false,
+        message: 'Senha incorreta. Caso não lembre, clique em "Esqueci minha senha".',
+      };
+    }
+
+    if (agency.subscriptionStatus === 'pending_payment') {
+      // Automatically verify on Mercado Pago if there is a linked payment ID (e.g. Boleto cleared!)
+      if (agency.mercadoPagoPaymentId && /^\d{1,20}$/.test(agency.mercadoPagoPaymentId)) {
+        try {
+          const mpRes = await fetch(`/api/saas/mercadopago/payment/${agency.mercadoPagoPaymentId}`);
+          if (mpRes.ok) {
+            const mpData = await mpRes.json().catch(() => null);
+            if (mpData?.status === 'approved') {
+              const paidTime = mpData.dateApproved || new Date().toISOString();
+              setAgencies(prev =>
+                prev.map(a =>
+                  a.id === agency.id
+                    ? { ...a, subscriptionStatus: 'active', paidAt: paidTime }
+                    : a
+                )
+              );
+              fetch(`/api/saas/agencies/${agency.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ subscriptionStatus: 'active', paidAt: paidTime }),
+              }).catch(() => {});
+              // Continue directly to login below!
+            } else {
+              return {
+                success: false,
+                needsPayment: true,
+                pendingAgency: agency,
+                message:
+                  agency.paymentMethod === 'Boleto'
+                    ? 'Seu boleto ainda aguarda compensação bancária no Mercado Pago. Assim que o pagamento for confirmado, o acesso será liberado.'
+                    : 'Pagamento ainda pendente de aprovação no Mercado Pago.',
+              };
+            }
+          } else {
+            return {
+              success: false,
+              needsPayment: true,
+              pendingAgency: agency,
+              message:
+                agency.paymentMethod === 'Boleto'
+                  ? 'Boleto aguardando compensação do pagamento para liberar seu acesso ao aplicativo.'
+                  : 'Pagamento pendente de confirmação. Conclua ou aguarde a liberação para acessar.',
+            };
+          }
+        } catch {
+          return {
+            success: false,
+            needsPayment: true,
+            pendingAgency: agency,
+            message: 'Pagamento pendente de confirmação. Conclua ou aguarde a liberação para acessar.',
+          };
+        }
+      } else {
+        return {
+          success: false,
+          needsPayment: true,
+          pendingAgency: agency,
+          message:
+            agency.paymentMethod === 'Boleto'
+              ? 'Boleto aguardando compensação do pagamento para liberar seu acesso ao aplicativo.'
+              : 'Pagamento pendente de confirmação. Conclua ou aguarde a liberação para acessar.',
+        };
+      }
+    }
+
+    if (agency.subscriptionStatus === 'suspended') {
+      return {
+        success: false,
+        message: 'Sua assinatura está suspensa. Entre em contato com a equipe Raon System para reativar.',
+      };
+    }
+
+    const ownerUser: UserProfile = {
+      id: `owner_${agency.id}`,
+      name: agency.ownerName,
+      email: agency.ownerEmail,
+      role: 'agency_admin',
+      agencyId: agency.id,
+    };
+    setCurrentUser(ownerUser);
+    setActiveMenuState('dashboard');
+    setSelectedTripId(null);
+    localStorage.setItem(SAAS_SESSION_KEY, JSON.stringify(ownerUser));
+
+    const ws = workspacesByAgencyId[agency.id] || createEmptyWorkspace(agency);
+    const loginLog: AuditLog = {
+      id: generateId(),
+      timestamp: new Date().toISOString(),
+      action: 'Acesso ao Sistema',
+      entityType: 'agency',
+      entityId: agency.id,
+      details: `Dono da agência "${agency.ownerName}" entrou no sistema.`,
+      user: ownerUser.name,
+      userRole: 'agency_admin',
+    };
+    setWorkspacesByAgencyId(prev => ({
+      ...prev,
+      [agency.id]: {
+        ...ws,
+        auditLogs: [loginLog, ...ws.auditLogs.slice(0, 499)],
+      },
+    }));
+
     return { success: true };
   };
 
   const logout = () => {
-    if (currentUser) {
+    if (currentUser && !isRaonAdmin) {
       logAction(
         'Saída do Sistema',
         currentUser.role === 'operador' ? 'coordinator' : 'setting',
         currentUser.id,
-        `${currentUser.role === 'operador' ? 'Coordenador' : 'Admin Geral'} "${currentUser.name}" encerrou a sessão.`
+        `${currentUser.role === 'operador' ? 'Coordenador' : 'Admin da Agência'} "${currentUser.name}" encerrou a sessão.`
       );
     }
     setCurrentUser(null);
-    setActiveMenu('dashboard');
+    setAuthScreen('login');
+    setActiveMenuState('dashboard');
     setSelectedTripId(null);
-    localStorage.setItem('dinho_tour_user', 'logged_out');
+    localStorage.removeItem(SAAS_SESSION_KEY);
   };
 
-  // COORDINATOR MANAGEMENT (ADMIN GERAL ONLY)
+  // COORDINATOR MANAGEMENT (ADMIN DA AGÊNCIA OR RAON ADMIN)
+  const canManageTeam = currentUser?.role === 'agency_admin' || currentUser?.role === 'raon_admin';
+
   const createCoordinator = (
     data: Omit<Coordinator, 'id' | 'createdAt' | 'isActive' | 'createdBy'>
   ): { success: boolean; coordinator?: Coordinator; message: string } => {
-    if (currentUser?.role !== 'admin') {
+    if (!canManageTeam) {
       return {
         success: false,
-        message: 'Acesso negado: somente o Admin Geral pode cadastrar coordenadores.',
+        message: 'Acesso negado: somente o responsável da agência pode cadastrar coordenadores.',
       };
     }
 
@@ -695,7 +1588,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       photoUrl: data.photoUrl || '',
       isActive: true,
       createdAt: new Date().toISOString(),
-      createdBy: currentUser.name,
+      createdBy: currentUser?.name,
     };
 
     setCoordinators(prev => [newCoord, ...prev]);
@@ -703,7 +1596,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'Cadastro de Coordenador',
       'coordinator',
       id,
-      `Coordenador "${newCoord.fullName}" (CPF ${formattedCpf}) cadastrado pelo Admin Geral.`
+      `Coordenador "${newCoord.fullName}" (CPF ${formattedCpf}) cadastrado.`
     );
     return {
       success: true,
@@ -716,10 +1609,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     id: string,
     data: Partial<Coordinator>
   ): { success: boolean; message: string } => {
-    if (currentUser?.role !== 'admin') {
+    if (!canManageTeam) {
       return {
         success: false,
-        message: 'Acesso negado: somente o Admin Geral pode editar coordenadores.',
+        message: 'Acesso negado: somente o responsável da agência pode editar coordenadores.',
       };
     }
 
@@ -762,10 +1655,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteCoordinator = (id: string): { success: boolean; message: string } => {
-    if (currentUser?.role !== 'admin') {
+    if (!canManageTeam) {
       return {
         success: false,
-        message: 'Acesso negado: somente o Admin Geral pode remover coordenadores.',
+        message: 'Acesso negado: somente o responsável da agência pode remover coordenadores.',
       };
     }
 
@@ -1959,7 +2852,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetProductsToInitial = () => {
     setProducts(INITIAL_PRODUCTS);
-    localStorage.setItem(LOCAL_STORAGE_KEY + '_products', JSON.stringify(INITIAL_PRODUCTS));
     logAction('Restauração de Catálogo', 'product', 'all', 'Catálogo de produtos restaurado para os itens padrão da Raon System.');
   };
 
@@ -1991,7 +2883,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       : cpf;
 
     const messageLines = [
-      `Olá Raon System! Gostaria de comprar o produto da agência:`,
+      `Olá ${settings.agencyName || 'Raon System'}! Gostaria de comprar o produto da agência:`,
       ``,
       `🛍️ *Produto:* ${prod.name}`,
       `🔢 *Quantidade:* ${quantity} unidade(s)`,
@@ -2024,26 +2916,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // SETTINGS & BACKUPS
   const updateSettings = (newSettings: Partial<AgencySettings>) => {
     setSettings(prev => ({ ...prev, ...newSettings }));
+    if (newSettings.agencyName || newSettings.cnpj || newSettings.city || newSettings.state) {
+      setAgencies(prev =>
+        prev.map(a =>
+          a.id === activeWorkspaceId
+            ? {
+                ...a,
+                agencyName: newSettings.agencyName ?? a.agencyName,
+                documentType: newSettings.documentType ?? a.documentType,
+                documentNumber: newSettings.cnpj ?? a.documentNumber,
+                contactEmail: newSettings.email ?? a.contactEmail,
+                contactPhone: newSettings.whatsapp ?? newSettings.phone ?? a.contactPhone,
+                city: newSettings.city ?? a.city,
+                state: newSettings.state ?? a.state,
+                address: newSettings.address ?? a.address,
+                addressNumber: newSettings.addressNumber ?? a.addressNumber,
+                logoUrl: newSettings.logoUrl ?? a.logoUrl,
+              }
+            : a
+        )
+      );
+    }
     logAction('Atualização de Configurações', 'setting', 'main', 'Configurações da agência atualizadas.');
   };
 
   const resetAllData = () => {
-    setTrips(INITIAL_TRIPS);
-    setTravelers(INITIAL_TRAVELERS);
-    setRegistrations(INITIAL_REGISTRATIONS);
-    setPayments(INITIAL_PAYMENTS);
-    setExpenses(INITIAL_EXPENSES);
-    setPartners(INITIAL_PARTNERS);
-    setCoordinators([]);
-    setAuditLogs(INITIAL_AUDIT_LOGS);
-    setSettings(INITIAL_SETTINGS);
-    localStorage.clear();
-    logAction('Restauração de Fábrica', 'setting', 'main', 'Todos os dados foram resetados para a configuração padrão.');
+    if (activeWorkspaceId === INITIAL_DEMO_AGENCY.id) {
+      setWorkspacesByAgencyId(prev => ({
+        ...prev,
+        [INITIAL_DEMO_AGENCY.id]: {
+          trips: INITIAL_TRIPS,
+          travelers: INITIAL_TRAVELERS,
+          registrations: INITIAL_REGISTRATIONS,
+          payments: INITIAL_PAYMENTS,
+          expenses: INITIAL_EXPENSES,
+          partners: INITIAL_PARTNERS,
+          products: INITIAL_PRODUCTS,
+          coordinators: [],
+          auditLogs: INITIAL_AUDIT_LOGS,
+          settings: INITIAL_SETTINGS,
+        },
+      }));
+    } else {
+      const ag = agencies.find(a => a.id === activeWorkspaceId);
+      setWorkspacesByAgencyId(prev => ({
+        ...prev,
+        [activeWorkspaceId]: createEmptyWorkspace(ag),
+      }));
+    }
+    logAction('Restauração de Fábrica', 'setting', 'main', 'Dados da agência atual restaurados.');
   };
 
   const exportDatabaseJson = (): string => {
     const backup = {
-      agency: 'Raon System',
+      agency: settings.agencyName || 'Raon System',
+      agencyId: activeWorkspaceId,
       exportDate: new Date().toISOString(),
       trips,
       travelers,
@@ -2051,6 +2978,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       payments,
       expenses,
       partners,
+      products,
       coordinators,
       settings,
       auditLogs,
@@ -2070,6 +2998,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (data.payments) setPayments(data.payments);
       if (data.expenses) setExpenses(data.expenses);
       if (data.partners) setPartners(data.partners);
+      if (data.products) setProducts(data.products);
       if (data.coordinators) setCoordinators(data.coordinators);
       if (data.settings) setSettings(data.settings);
       if (data.auditLogs) setAuditLogs(data.auditLogs);
@@ -2094,6 +3023,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPublicCheckinSlug,
         currentUser,
         isLoggedIn,
+        isRaonAdmin,
+        canAccessFinancial,
+        authScreen,
+        setAuthScreen,
+        currentAgency,
+        needsAgencyOnboarding,
+        agencies,
+        viewingAgencyId,
+        selectAgencyForAdmin,
+        getAgencyStats,
+        planCapabilities,
+        saasNotifications,
+        unreadNotificationsCount,
+        refreshSaasAdminFeed,
+        markSaasNotificationsRead,
+        saasConfig,
+        updateSaasConfig,
+        hasRaonAdminPassword: !!raonAdminPasswordHash,
+        setupRaonAdminPassword,
+        resetPasswordByEmail,
+        registerSaaSAgency,
+        completeAgencyOnboarding,
+        updateAgencySubscriptionStatus,
+        deleteAgencyAccount,
         login,
         logout,
         coordinators,

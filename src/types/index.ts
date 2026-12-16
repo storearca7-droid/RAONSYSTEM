@@ -289,12 +289,13 @@ export interface AuditLog {
     | 'partner'
     | 'setting'
     | 'product'
-    | 'coordinator';
+    | 'coordinator'
+    | 'agency';
   entityId: string;
   details: string;
   user: string;
   userCpf?: string;
-  userRole?: 'admin' | 'operador';
+  userRole?: UserRole;
 }
 
 export interface Coordinator {
@@ -316,11 +317,13 @@ export interface Coordinator {
 
 export interface AgencySettings {
   agencyName: string;
+  documentType?: 'CNPJ' | 'CPF';
   cnpj: string;
   phone: string;
   whatsapp: string;
   email: string;
   address: string;
+  addressNumber?: string;
   city: string;
   state: string;
   pixKey: string;
@@ -335,13 +338,115 @@ export interface AgencySettings {
   useSupabase: boolean;
 }
 
+export type UserRole = 'raon_admin' | 'agency_admin' | 'operador';
+
 export interface UserProfile {
   id: string;
   name: string;
   email?: string;
   cpf?: string;
-  role: 'admin' | 'operador';
+  role: UserRole;
+  agencyId?: string;
   avatar?: string;
+}
+
+export type SubscriptionStatus = 'active' | 'pending_payment' | 'suspended';
+
+export interface SaaSPlan {
+  id: string;
+  name: string;
+  price: number;
+  setupFee?: number;
+  recurringMonthly?: number;
+  periodLabel: string;
+  badge?: string;
+  description: string;
+  features: string[];
+  highlight?: boolean;
+}
+
+export interface SaaSPlatformConfig {
+  configVersion?: number;
+  brandName: string;
+  supportWhatsapp: string;
+  supportEmail: string;
+  pixKey: string;
+  pixKeyType: 'CPF' | 'CNPJ' | 'Email' | 'Telefone' | 'Aleatória';
+  bankInfo: string;
+  checkoutHeadline: string;
+  checkoutSubheadline: string;
+  externalCheckoutUrl?: string;
+  autoActivateOnCheckout: boolean;
+  plans: SaaSPlan[];
+}
+
+export interface AgencyAccount {
+  id: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  passwordHash: string;
+  agencyName: string;
+  documentType: 'CNPJ' | 'CPF';
+  documentNumber: string;
+  contactEmail: string;
+  contactPhone: string;
+  city: string;
+  state: string;
+  address?: string;
+  addressNumber?: string;
+  logoUrl?: string;
+  hasCompletedOnboarding: boolean;
+  subscriptionStatus: SubscriptionStatus;
+  planId: string;
+  planName: string;
+  planAmount: number;
+  paymentMethod?: PaymentMethod;
+  mercadoPagoPaymentId?: string;
+  paidAt?: string;
+  createdAt: string;
+  isDemo?: boolean;
+}
+
+export interface SaaSNotification {
+  id: string;
+  type: 'purchase_approved' | 'boleto_pending' | 'onboarding_completed';
+  title: string;
+  message: string;
+  agencyId: string;
+  agencyName?: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  planId: string;
+  planName: string;
+  planAmount: number;
+  paymentMethod: PaymentMethod;
+  subscriptionStatus: SubscriptionStatus;
+  mercadoPagoPaymentId?: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface PlanCapabilities {
+  planId: string;
+  allowPassengerSeatMap: boolean;
+  allowStore: boolean;
+  allowPartners: boolean;
+  allowPublicAccess: boolean;
+}
+
+export interface AgencyWorkspaceData {
+  trips: Trip[];
+  travelers: Traveler[];
+  registrations: TripRegistration[];
+  payments: RegistrationPayment[];
+  expenses: Expense[];
+  partners: Partner[];
+  products: Product[];
+  coordinators: Coordinator[];
+  auditLogs: AuditLog[];
+  settings: AgencySettings;
 }
 
 export type ProductCategory =

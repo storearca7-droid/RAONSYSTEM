@@ -3,6 +3,7 @@ import { X, Image, Compass, Bus, Armchair } from 'lucide-react';
 import { Trip, TripCategory, TripStatus, BusLayoutType } from '../../types';
 import { slugify } from '../../lib/utils';
 import { getEffectiveBusConfig } from '../../lib/busSeats';
+import { useApp } from '../../context/AppContext';
 
 interface TripFormModalProps {
   isOpen: boolean;
@@ -36,6 +37,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   onSubmit,
   initialData,
 }) => {
+  const { planCapabilities } = useApp();
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [destination, setDestination] = useState('');
@@ -212,7 +214,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       itinerary: initialData?.itinerary || [],
       busConfig: {
         enabled: busEnabled,
-        allowClientSelection: busAllowClientSelection,
+        allowClientSelection: planCapabilities.allowPassengerSeatMap && busAllowClientSelection,
         totalSeats: Math.max(1, Number(busTotalSeats) || Number(capacity) || 40),
         layout: busLayout,
         blockedSeats: initialData?.busConfig?.blockedSeats || [],
@@ -622,14 +624,20 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                         <label className="block text-[11px] font-bold text-slate-700 mb-1">
                           Escolha pelo Cliente
                         </label>
-                        <select
-                          value={busAllowClientSelection ? 'yes' : 'no'}
-                          onChange={e => setBusAllowClientSelection(e.target.value === 'yes')}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-orange-500 focus:outline-hidden"
-                        >
-                          <option value="yes">Cliente escolhe na compra</option>
-                          <option value="no">Somente Admin define</option>
-                        </select>
+                        {planCapabilities.allowPassengerSeatMap ? (
+                          <select
+                            value={busAllowClientSelection ? 'yes' : 'no'}
+                            onChange={e => setBusAllowClientSelection(e.target.value === 'yes')}
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-orange-500 focus:outline-hidden"
+                          >
+                            <option value="yes">Cliente escolhe na compra</option>
+                            <option value="no">Somente Admin define</option>
+                          </select>
+                        ) : (
+                          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                            Bloqueado no Plano Sem Implantação (disponível a partir do Plano + Implantação)
+                          </div>
+                        )}
                       </div>
                     </div>
 

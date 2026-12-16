@@ -39,6 +39,7 @@ export const TripsListView: React.FC<TripsListViewProps> = ({
     registrations,
     payments,
     expenses,
+    canAccessFinancial,
     setSelectedTripId,
     duplicateTrip,
     deleteTrip,
@@ -371,12 +372,21 @@ export const TripsListView: React.FC<TripsListViewProps> = ({
                       </p>
                     </div>
 
-                    <div className="text-right">
-                      <span className="text-[10px] uppercase text-slate-400 font-medium">Recebido</span>
-                      <p className="font-semibold text-emerald-600 tabular-nums">
-                        {formatBRL(fin.totalReceived)}
-                      </p>
-                    </div>
+                    {canAccessFinancial ? (
+                      <div className="text-right">
+                        <span className="text-[10px] uppercase text-slate-400 font-medium">Recebido</span>
+                        <p className="font-semibold text-emerald-600 tabular-nums">
+                          {formatBRL(fin.totalReceived)}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="text-right">
+                        <span className="text-[10px] uppercase text-slate-400 font-medium">Vagas Livres</span>
+                        <p className="font-semibold text-[#0066FF] tabular-nums">
+                          {occ.availableSlots} / {occ.totalCapacity}
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   {/* Actions */}

@@ -35,6 +35,7 @@ export const ProductsView: React.FC = () => {
     resetProductsToInitial,
     travelers,
     settings,
+    canAccessFinancial,
   } = useApp();
 
   // Filters & Search
@@ -313,12 +314,16 @@ export const ProductsView: React.FC = () => {
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
           <div className="flex items-center gap-2 text-slate-400 text-xs font-semibold uppercase tracking-wider">
             <Tag className="h-4 w-4 text-purple-600" />
-            <span>Valor em Estoque</span>
+            <span>{canAccessFinancial ? 'Valor em Estoque' : 'Categorias Ativas'}</span>
           </div>
           <div className="mt-2 text-xl sm:text-2xl font-black text-slate-900">
-            {formatBRL(totalInventoryValue)}
+            {canAccessFinancial
+              ? formatBRL(totalInventoryValue)
+              : new Set(products.map(p => p.category)).size}
           </div>
-          <span className="text-[11px] text-slate-500">avaliação total dos itens</span>
+          <span className="text-[11px] text-slate-500">
+            {canAccessFinancial ? 'avaliação total dos itens' : 'segmentos no catálogo'}
+          </span>
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">

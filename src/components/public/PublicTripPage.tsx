@@ -56,7 +56,14 @@ interface PublicTripPageProps {
 }
 
 export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAdmin }) => {
-  const { trips, registrations, registerTravelerToTrip, settings, setPublicCheckinSlug } = useApp();
+  const {
+    trips,
+    registrations,
+    registerTravelerToTrip,
+    settings,
+    setPublicCheckinSlug,
+    planCapabilities,
+  } = useApp();
 
   const trip = trips.find(t => t.slug === slug) || trips[0];
 
@@ -124,7 +131,10 @@ export const PublicTripPage: React.FC<PublicTripPageProps> = ({ slug, onBackToAd
   const occ = calculateTripOccupancy(trip, registrations);
   const seatSummary = getTripSeatMapSummary(trip, registrations);
   const showBusSeatSelector =
-    seatSummary.config.enabled && seatSummary.config.allowClientSelection && !occ.isFull;
+    planCapabilities.allowPassengerSeatMap &&
+    seatSummary.config.enabled &&
+    seatSummary.config.allowClientSelection &&
+    !occ.isFull;
 
   const scrollToRegistration = () => {
     const el = document.getElementById('quero-viajar');

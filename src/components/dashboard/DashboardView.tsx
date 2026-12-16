@@ -34,7 +34,7 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal }) => {
-  const { trips, registrations, payments, expenses, travelers, setSelectedTripId, setActiveMenu, setPublicTripSlug, setPublicCheckinSlug } = useApp();
+  const { trips, registrations, payments, expenses, travelers, settings, canAccessFinancial, setSelectedTripId, setActiveMenu, setPublicTripSlug, setPublicCheckinSlug } = useApp();
   const [copiedTripId, setCopiedTripId] = useState<string | null>(null);
 
   // Birthday metrics for immediate notifications & upcoming alerts
@@ -296,61 +296,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
             </div>
           </div>
 
-          {/* Card 5: Pagamentos Recebidos */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-medium uppercase tracking-wider">Total Recebido</span>
-              <div className="h-2 w-2 rounded-full bg-emerald-500" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-emerald-600 tabular-nums">
-              {formatBRL(totalReceived)}
-            </div>
-            <div className="mt-2 text-xs text-slate-500">
-              Confirmado em caixa/banco
-            </div>
-          </div>
+          {/* Card 5-8: Financeiro (Oculto para Raon Admin) */}
+          {canAccessFinancial && (
+            <>
+              {/* Card 5: Pagamentos Recebidos */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
+                <div className="flex items-center justify-between text-slate-500 mb-2">
+                  <span className="text-xs font-medium uppercase tracking-wider">Total Recebido</span>
+                  <div className="h-2 w-2 rounded-full bg-emerald-500" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-emerald-600 tabular-nums">
+                  {formatBRL(totalReceived)}
+                </div>
+                <div className="mt-2 text-xs text-slate-500">
+                  Confirmado em caixa/banco
+                </div>
+              </div>
 
-          {/* Card 6: A Receber */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-medium uppercase tracking-wider">A Receber</span>
-              <div className="h-2 w-2 rounded-full bg-amber-500" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-amber-600 tabular-nums">
-              {formatBRL(totalToReceive)}
-            </div>
-            <div className="mt-2 text-xs text-slate-500">
-              Saldos das inscrições
-            </div>
-          </div>
+              {/* Card 6: A Receber */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
+                <div className="flex items-center justify-between text-slate-500 mb-2">
+                  <span className="text-xs font-medium uppercase tracking-wider">A Receber</span>
+                  <div className="h-2 w-2 rounded-full bg-amber-500" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-amber-600 tabular-nums">
+                  {formatBRL(totalToReceive)}
+                </div>
+                <div className="mt-2 text-xs text-slate-500">
+                  Saldos das inscrições
+                </div>
+              </div>
 
-          {/* Card 7: Pagamentos Atrasados */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-medium uppercase tracking-wider">Atrasados</span>
-              <div className="h-2 w-2 rounded-full bg-rose-500" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-rose-600 tabular-nums">
-              {formatBRL(overdueAmount)}
-            </div>
-            <div className="mt-2 text-xs text-slate-500">
-              {overdueRegs.length} {overdueRegs.length === 1 ? 'viajante pendente' : 'viajantes pendentes'}
-            </div>
-          </div>
+              {/* Card 7: Pagamentos Atrasados */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
+                <div className="flex items-center justify-between text-slate-500 mb-2">
+                  <span className="text-xs font-medium uppercase tracking-wider">Atrasados</span>
+                  <div className="h-2 w-2 rounded-full bg-rose-500" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-rose-600 tabular-nums">
+                  {formatBRL(overdueAmount)}
+                </div>
+                <div className="mt-2 text-xs text-slate-500">
+                  {overdueRegs.length} {overdueRegs.length === 1 ? 'viajante pendente' : 'viajantes pendentes'}
+                </div>
+              </div>
 
-          {/* Card 8: Despesas Totais */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-medium uppercase tracking-wider">Despesas</span>
-              <div className="h-2 w-2 rounded-full bg-slate-400" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-slate-800 tabular-nums">
-              {formatBRL(totalExpenses)}
-            </div>
-            <div className="mt-2 text-xs text-slate-500">
-              Gastos operacionais
-            </div>
-          </div>
+              {/* Card 8: Despesas Totais */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all hover:border-slate-300">
+                <div className="flex items-center justify-between text-slate-500 mb-2">
+                  <span className="text-xs font-medium uppercase tracking-wider">Despesas</span>
+                  <div className="h-2 w-2 rounded-full bg-slate-400" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-slate-800 tabular-nums">
+                  {formatBRL(totalExpenses)}
+                </div>
+                <div className="mt-2 text-xs text-slate-500">
+                  Gastos operacionais
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </section>
 
@@ -584,7 +589,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                       </div>
                     </div>
 
-                    {/* Price and Financial Mini Summary */}
+                    {/* Price and Financial/Occupancy Mini Summary */}
                     <div className="flex items-center justify-between pt-1 border-t border-slate-100">
                       <div>
                         <span className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
@@ -595,14 +600,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
                         </p>
                       </div>
 
-                      <div className="text-right">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
-                          Arrecadado
-                        </span>
-                        <p className="text-sm font-semibold text-emerald-600 tabular-nums">
-                          {formatBRL(fin.totalReceived)}
-                        </p>
-                      </div>
+                      {canAccessFinancial ? (
+                        <div className="text-right">
+                          <span className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
+                            Arrecadado
+                          </span>
+                          <p className="text-sm font-semibold text-emerald-600 tabular-nums">
+                            {formatBRL(fin.totalReceived)}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="text-right">
+                          <span className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
+                            Confirmados
+                          </span>
+                          <p className="text-sm font-semibold text-[#0066FF] tabular-nums">
+                            {occ.confirmed} / {occ.totalCapacity}
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     {/* Action buttons */}

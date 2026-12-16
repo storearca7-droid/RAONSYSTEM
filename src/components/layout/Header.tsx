@@ -14,6 +14,7 @@ import {
   BarChart3,
   Settings,
   LogOut,
+  Building2,
 } from 'lucide-react';
 import { useApp, ActiveMenu } from '../../context/AppContext';
 import { getBirthdayInfo } from '../../lib/birthdays';
@@ -32,13 +33,19 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
     trips,
     setSelectedTripId,
     currentUser,
+    isRaonAdmin,
+    canAccessFinancial,
+    currentAgency,
+    settings,
     travelers,
+    planCapabilities,
+    unreadNotificationsCount,
     logout,
   } = useApp();
 
   const mobileNavRef = useRef<HTMLDivElement | null>(null);
   const selectedTrip = trips.find(t => t.id === selectedTripId);
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'agency_admin' || currentUser?.role === 'raon_admin';
 
   const birthdaysToday = travelers.filter(t => getBirthdayInfo(t.birthDate).isToday);
   const birthdaysWeek = travelers.filter(t => getBirthdayInfo(t.birthDate).isUpcomingWeek);
@@ -50,6 +57,16 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
     icon: React.ComponentType<{ className?: string }>;
     badge?: string | number;
   }[] = [
+    ...(isRaonAdmin
+      ? [
+          {
+            id: 'saas_agencies' as ActiveMenu,
+            label: 'Agências',
+            icon: Building2,
+            badge: unreadNotificationsCount > 0 ? unreadNotificationsCount : undefined,
+          },
+        ]
+      : []),
     { id: 'dashboard', label: 'Início', icon: LayoutDashboard },
     { id: 'trips', label: 'Viagens', icon: Compass },
     { id: 'travelers', label: 'Viajantes', icon: Users },
@@ -59,9 +76,15 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
       icon: Cake,
       badge: birthdaysToday.length > 0 ? birthdaysToday.length : undefined,
     },
-    { id: 'financial', label: 'Financeiro', icon: Wallet },
-    { id: 'partners', label: 'Parceiros', icon: Handshake },
-    { id: 'products', label: 'Produtos', icon: ShoppingBag },
+    ...(canAccessFinancial
+      ? [{ id: 'financial' as ActiveMenu, label: 'Financeiro', icon: Wallet }]
+      : []),
+    ...(planCapabilities.allowPartners
+      ? [{ id: 'partners' as ActiveMenu, label: 'Parceiros', icon: Handshake }]
+      : []),
+    ...(planCapabilities.allowStore
+      ? [{ id: 'products' as ActiveMenu, label: 'Produtos', icon: ShoppingBag }]
+      : []),
     { id: 'reports', label: 'Relatórios', icon: BarChart3 },
     ...(isAdmin
       ? [{ id: 'coordinators' as ActiveMenu, label: 'Equipe', icon: ShieldCheck }]
@@ -80,8 +103,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
 
   const getMenuTitle = () => {
     switch (activeMenu) {
+      case 'saas_agencies':
+        return 'Raon Admin — Agências Cadastradas';
       case 'dashboard':
-        return 'Dashboard Geral';
+        return `Dashboard — ${currentAgency?.agencyName || settings.agencyName || 'Agência'}`;
       case 'trips':
         return selectedTrip ? selectedTrip.name : 'Gestão de Viagens';
       case 'travelers':
@@ -292,7 +317,11 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu, onOpenNewTripM
                 <UserCheck className="h-3.5 w-3.5 text-[#0066FF]" />
               )}
               <span>
-                {isAdmin ? 'Admin Geral' : `Operador: ${currentUser.name.split(' ')[0]}`}
+                {isRaonAdmin
+                  ? 'Raon Admin Geral'
+                  : isAdmin
+                  ? 'Admin da Agência'
+                  : `Operador: ${currentUser.name.split(' ')[0]}`}
               </span>
             </div>
           )}

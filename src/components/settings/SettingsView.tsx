@@ -22,6 +22,7 @@ export const SettingsView: React.FC = () => {
   const {
     settings,
     updateSettings,
+    canAccessFinancial,
     supabaseStatus,
     checkSupabase,
     resetAllData,
@@ -121,7 +122,7 @@ export const SettingsView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `backup_dinho_tour_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `backup_raon_${new Date().toISOString().split('T')[0]}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -292,64 +293,72 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Dados Bancários & Pix */}
-          <div className="pt-4 border-t border-slate-100">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
-              Dados para Recebimento Pix & Depósito
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Tipo da Chave Pix
-                </label>
-                <select
-                  value={pixKeyType}
-                  onChange={e => setPixKeyType(e.target.value as any)}
-                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs bg-white"
-                >
-                  <option value="CNPJ">CNPJ</option>
-                  <option value="CPF">CPF</option>
-                  <option value="Email">E-mail</option>
-                  <option value="Telefone">Telefone</option>
-                  <option value="Aleatória">Chave Aleatória</option>
-                </select>
-              </div>
+          {/* Dados Bancários & Pix (Oculto para Raon Admin) */}
+          {canAccessFinancial ? (
+            <div className="pt-4 border-t border-slate-100">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
+                Dados para Recebimento Pix & Depósito
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Tipo da Chave Pix
+                  </label>
+                  <select
+                    value={pixKeyType}
+                    onChange={e => setPixKeyType(e.target.value as any)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs bg-white"
+                  >
+                    <option value="CNPJ">CNPJ</option>
+                    <option value="CPF">CPF</option>
+                    <option value="Email">E-mail</option>
+                    <option value="Telefone">Telefone</option>
+                    <option value="Aleatória">Chave Aleatória</option>
+                  </select>
+                </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Chave Pix Oficial
-                </label>
-                <input
-                  type="text"
-                  value={pixKey}
-                  onChange={e => setPixKey(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-mono font-semibold"
-                />
-              </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Chave Pix Oficial
+                  </label>
+                  <input
+                    type="text"
+                    value={pixKey}
+                    onChange={e => setPixKey(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-mono font-semibold"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Banco</label>
-                <input
-                  type="text"
-                  value={bankName}
-                  onChange={e => setBankName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 p-2 text-xs"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Banco</label>
+                  <input
+                    type="text"
+                    value={bankName}
+                    onChange={e => setBankName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2 text-xs"
+                  />
+                </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Agência e Conta Corrente
-                </label>
-                <input
-                  type="text"
-                  value={bankAccount}
-                  onChange={e => setBankAccount(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 p-2 text-xs"
-                />
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Agência e Conta Corrente
+                  </label>
+                  <input
+                    type="text"
+                    value={bankAccount}
+                    onChange={e => setBankAccount(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2 text-xs"
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="pt-4 border-t border-slate-100">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-900">
+                <strong>Privacidade Bancária:</strong> Chave Pix e conta bancária de recebimento ficam visíveis apenas para o proprietário desta agência.
+              </div>
+            </div>
+          )}
 
           {/* Regra de Reserva */}
           <div className="pt-4 border-t border-slate-100">

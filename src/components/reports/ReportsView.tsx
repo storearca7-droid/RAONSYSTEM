@@ -21,7 +21,7 @@ import {
 } from '../../lib/utils';
 
 export const ReportsView: React.FC = () => {
-  const { trips, registrations, payments, expenses, settings } = useApp();
+  const { trips, registrations, payments, expenses, settings, canAccessFinancial } = useApp();
   const [selectedTripId, setSelectedTripId] = useState<string>('all');
 
   const selectedTrip = trips.find(t => t.id === selectedTripId);
@@ -82,7 +82,7 @@ export const ReportsView: React.FC = () => {
   };
 
   const handleExportCSV = () => {
-    const headers = [
+    const baseHeaders = [
       'Viagem',
       'Destino',
       'Capacidade',
@@ -90,17 +90,20 @@ export const ReportsView: React.FC = () => {
       'Pendentes',
       'Livres',
       'Ocupacao (%)',
-      'Receita Prevista (R$)',
-      'Receita Realizada (R$)',
-      'Despesas Pagas (R$)',
-      'Lucro Realizado (R$)',
     ];
+    const headers = canAccessFinancial
+      ? [
+          ...baseHeaders,
+          'Receita Prevista (R$)',
+          'Receita Realizada (R$)',
+          'Despesas Pagas (R$)',
+          'Lucro Realizado (R$)',
+        ]
+      : baseHeaders;
 
     const rows = activeTrips.map(t => {
       const occ = calculateTripOccupancy(t, registrations);
-      const fin = calculateTripFinances(t, registrations, payments, expenses);
-
-      return [
+      const baseRow = [
         `"${t.name}"`,
         `"${t.destination}"`,
         occ.totalCapacity,
@@ -108,6 +111,13 @@ export const ReportsView: React.FC = () => {
         occ.pending,
         occ.availableSlots,
         `${occ.occupancyPercent}%`,
+      ];
+
+      if (!canAccessFinancial) return baseRow;
+
+      const fin = calculateTripFinances(t, registrations, payments, expenses);
+      return [
+        ...baseRow,
         fin.totalEffectiveDue.toFixed(2),
         fin.totalReceived.toFixed(2),
         fin.expensesPaid.toFixed(2),
@@ -122,7 +132,7 @@ export const ReportsView: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `relatorio_dinho_tour_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `relatorio_agencia_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -178,12 +188,12 @@ export const ReportsView: React.FC = () => {
         {/* Report Official Header */}
         <div className="border-b border-slate-200 pb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-orange-600 text-white font-extrabold text-xl shadow-xs">
-              DT
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[#FF6B00] to-[#0066FF] text-white font-extrabold text-lg shadow-xs">
+              {(settings.agencyName || 'RS').slice(0, 2).toUpperCase()}
             </div>
             <div>
               <h1 className="text-xl font-black text-slate-900 tracking-tight">
-                DINHO TOUR — Relatório Gerencial
+                {settings.agencyName || 'Raon System'} — Relatório Gerencial
               </h1>
               <p className="text-xs text-slate-500">
                 {selectedTrip ? `Viagem: ${selectedTrip.name}` : 'Consolidação Geral de Todas as Viagens'}
@@ -193,8 +203,8 @@ export const ReportsView: React.FC = () => {
 
           <div className="text-left sm:text-right text-xs text-slate-500">
             <div>Emissão: {new Date().toLocaleDateString('pt-BR')} às {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
-            <div>CNPJ: {settings.cnpj}</div>
-            <div>Agência Raon System</div>
+            {settings.cnpj && <div>{settings.documentType === 'CPF' ? 'CPF' : 'CNPJ'}: {settings.cnpj}</div>}
+            <div>{settings.agencyName || 'Raon System'}</div>
           </div>
         </div>
 
@@ -246,75 +256,81 @@ export const ReportsView: React.FC = () => {
           </div>
         </section>
 
-        {/* Section 2: Balanço Financeiro & Resultado */}
-        <section className="space-y-4">
-          <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">
-            2. Demonstração de Resultado Financeiro (DRE Sintético)
-          </h3>
+        {/* Section 2: Balanço Financeiro & Resultado (Oculto para Raon Admin) */}
+        {canAccessFinancial ? (
+          <section className="space-y-4">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">
+              2. Demonstração de Resultado Financeiro (DRE Sintético)
+            </h3>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
-              <span className="text-[10px] font-semibold text-slate-500 uppercase">Receita Prevista</span>
-              <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
-                {formatBRL(totalExpectedRevenue)}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
-              <span className="text-[10px] font-semibold text-slate-500 uppercase">Receita Realizada</span>
-              <p className="mt-1 text-xl font-bold text-emerald-600 tabular-nums">
-                {formatBRL(totalReceivedRevenue)}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
-              <span className="text-[10px] font-semibold text-slate-500 uppercase">Despesas Pagas</span>
-              <p className="mt-1 text-xl font-bold text-slate-800 tabular-nums">
-                {formatBRL(totalExpensesPaid)}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5 bg-linear-to-br from-slate-900 to-slate-800 text-white">
-              <span className="text-[10px] font-semibold text-slate-300 uppercase">Lucro Realizado</span>
-              <p className="mt-1 text-xl font-black text-white tabular-nums">
-                {formatBRL(netResult)}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-            <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 space-y-2 text-xs">
-              <h4 className="font-bold text-slate-900">Status dos Viajantes</h4>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Totalmente Quitado:</span>
-                <span className="font-bold text-emerald-600">{fullyPaidCount} viajantes</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                <span className="text-[10px] font-semibold text-slate-500 uppercase">Receita Prevista</span>
+                <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+                  {formatBRL(totalExpectedRevenue)}
+                </p>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Pagamento Parcial (Entrada):</span>
-                <span className="font-bold text-amber-600">{partialPaidCount} viajantes</span>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                <span className="text-[10px] font-semibold text-slate-500 uppercase">Receita Realizada</span>
+                <p className="mt-1 text-xl font-bold text-emerald-600 tabular-nums">
+                  {formatBRL(totalReceivedRevenue)}
+                </p>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Não Pago / Em Aberto:</span>
-                <span className="font-bold text-rose-600">{unpaidCount} viajantes</span>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                <span className="text-[10px] font-semibold text-slate-500 uppercase">Despesas Pagas</span>
+                <p className="mt-1 text-xl font-bold text-slate-800 tabular-nums">
+                  {formatBRL(totalExpensesPaid)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5 bg-linear-to-br from-slate-900 to-slate-800 text-white">
+                <span className="text-[10px] font-semibold text-slate-300 uppercase">Lucro Realizado</span>
+                <p className="mt-1 text-xl font-black text-white tabular-nums">
+                  {formatBRL(netResult)}
+                </p>
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 space-y-2 text-xs">
-              <h4 className="font-bold text-slate-900">Arrecadação por Meio de Pagamento</h4>
-              {Object.entries(paymentMethodCounts).map(([method, val]) => (
-                <div key={method} className="flex justify-between">
-                  <span className="text-slate-600">{method}:</span>
-                  <span className="font-bold text-slate-900 tabular-nums">{formatBRL(val)}</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 space-y-2 text-xs">
+                <h4 className="font-bold text-slate-900">Status dos Viajantes</h4>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Totalmente Quitado:</span>
+                  <span className="font-bold text-emerald-600">{fullyPaidCount} viajantes</span>
                 </div>
-              ))}
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Pagamento Parcial (Entrada):</span>
+                  <span className="font-bold text-amber-600">{partialPaidCount} viajantes</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Não Pago / Em Aberto:</span>
+                  <span className="font-bold text-rose-600">{unpaidCount} viajantes</span>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 space-y-2 text-xs">
+                <h4 className="font-bold text-slate-900">Arrecadação por Meio de Pagamento</h4>
+                {Object.entries(paymentMethodCounts).map(([method, val]) => (
+                  <div key={method} className="flex justify-between">
+                    <span className="text-slate-600">{method}:</span>
+                    <span className="font-bold text-slate-900 tabular-nums">{formatBRL(val)}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        ) : (
+          <section className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-900">
+            <strong>Privacidade Financeira:</strong> No modo Administrador Geral Raon, os valores financeiros individuais da agência permanecem ocultos e restritos ao dono da agência.
+          </section>
+        )}
 
         {/* Section 3: Tabela Detalhada por Viagem */}
         <section className="space-y-4">
           <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">
-            3. Demonstrativo Detalhado por Viagem
+            {canAccessFinancial ? '3.' : '2.'} Demonstrativo Detalhado por Viagem
           </h3>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -325,10 +341,14 @@ export const ReportsView: React.FC = () => {
                   <th className="py-2.5 px-2 text-center">Vagas</th>
                   <th className="py-2.5 px-2 text-center">Confirmados</th>
                   <th className="py-2.5 px-2 text-center">Ocupação</th>
-                  <th className="py-2.5 px-3 text-right">Receita Prevista</th>
-                  <th className="py-2.5 px-3 text-right">Recebido</th>
-                  <th className="py-2.5 px-3 text-right">Despesas</th>
-                  <th className="py-2.5 px-3 text-right">Lucro</th>
+                  {canAccessFinancial && (
+                    <>
+                      <th className="py-2.5 px-3 text-right">Receita Prevista</th>
+                      <th className="py-2.5 px-3 text-right">Recebido</th>
+                      <th className="py-2.5 px-3 text-right">Despesas</th>
+                      <th className="py-2.5 px-3 text-right">Lucro</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -351,22 +371,26 @@ export const ReportsView: React.FC = () => {
                       <td className="py-2.5 px-2 text-center tabular-nums">
                         {tripOcc.occupancyPercent}%
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatBRL(tripFin.totalEffectiveDue)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-600">
-                        {formatBRL(tripFin.totalReceived)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
-                        {formatBRL(tripFin.expensesPaid)}
-                      </td>
-                      <td
-                        className={`py-2.5 px-3 text-right tabular-nums font-bold ${
-                          tripFin.realizedProfit >= 0 ? 'text-blue-600' : 'text-rose-600'
-                        }`}
-                      >
-                        {formatBRL(tripFin.realizedProfit)}
-                      </td>
+                      {canAccessFinancial && (
+                        <>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {formatBRL(tripFin.totalEffectiveDue)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-600">
+                            {formatBRL(tripFin.totalReceived)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                            {formatBRL(tripFin.expensesPaid)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right tabular-nums font-bold ${
+                              tripFin.realizedProfit >= 0 ? 'text-blue-600' : 'text-rose-600'
+                            }`}
+                          >
+                            {formatBRL(tripFin.realizedProfit)}
+                          </td>
+                        </>
+                      )}
                     </tr>
                   );
                 })}
