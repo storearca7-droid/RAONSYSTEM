@@ -329,6 +329,7 @@ export interface AgencySettings {
   pixKey: string;
   pixKeyType: 'CPF' | 'CNPJ' | 'Email' | 'Telefone' | 'Aleatória';
   bankName: string;
+  bankAgency?: string;
   bankAccount: string;
   logoUrl?: string;
   termsAndConditions?: string;

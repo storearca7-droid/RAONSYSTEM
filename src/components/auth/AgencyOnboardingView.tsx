@@ -47,6 +47,7 @@ export const AgencyOnboardingView: React.FC = () => {
   const [pixKeyType, setPixKeyType] = useState<AgencySettings['pixKeyType']>('CNPJ');
   const [pixKey, setPixKey] = useState('');
   const [bankName, setBankName] = useState('');
+  const [bankAgency, setBankAgency] = useState('');
   const [bankAccount, setBankAccount] = useState('');
   const [termsAndConditions, setTermsAndConditions] = useState(
     'Cancelamentos com até 7 dias de antecedência possuem reembolso conforme política da agência. Vagas transferíveis mediante aviso prévio.'
@@ -96,6 +97,7 @@ export const AgencyOnboardingView: React.FC = () => {
       pixKey,
       pixKeyType,
       bankName,
+      bankAgency,
       bankAccount,
       termsAndConditions,
     });
@@ -408,15 +410,27 @@ export const AgencyOnboardingView: React.FC = () => {
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-[#0066FF] focus:outline-hidden"
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Agência e Conta
+                    Agência
+                  </label>
+                  <input
+                    type="text"
+                    value={bankAgency}
+                    onChange={e => setBankAgency(e.target.value)}
+                    placeholder="Ex: 0001"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Conta Corrente
                   </label>
                   <input
                     type="text"
                     value={bankAccount}
                     onChange={e => setBankAccount(e.target.value)}
-                    placeholder="Ex: Ag 0001 / CC 12345-6"
+                    placeholder="Ex: 12345-6"
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-[#0066FF] focus:outline-hidden"
                   />
                 </div>

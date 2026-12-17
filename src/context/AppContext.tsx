@@ -147,6 +147,7 @@ interface AppContextType {
     pixKey?: string;
     pixKeyType?: AgencySettings['pixKeyType'];
     bankName?: string;
+    bankAgency?: string;
     bankAccount?: string;
     termsAndConditions?: string;
   }) => { success: boolean; message: string };
@@ -436,6 +437,7 @@ const createEmptyWorkspace = (agency?: Partial<AgencyAccount>): AgencyWorkspaceD
     pixKey: '',
     pixKeyType: 'CNPJ',
     bankName: '',
+    bankAgency: '',
     bankAccount: '',
     logoUrl: agency?.logoUrl || '',
     termsAndConditions: '',
@@ -1175,6 +1177,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pixKey?: string;
     pixKeyType?: AgencySettings['pixKeyType'];
     bankName?: string;
+    bankAgency?: string;
     bankAccount?: string;
     termsAndConditions?: string;
   }): { success: boolean; message: string } => {
@@ -1251,6 +1254,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             pixKey: data.pixKey?.trim() || '',
             pixKeyType: data.pixKeyType || data.documentType,
             bankName: data.bankName?.trim() || '',
+            bankAgency: data.bankAgency?.trim() || '',
             bankAccount: data.bankAccount?.trim() || '',
             termsAndConditions: data.termsAndConditions?.trim() || '',
           },

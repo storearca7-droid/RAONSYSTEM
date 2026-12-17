@@ -1,36 +1,33 @@
 import React, { useState } from 'react';
 import {
-  Settings,
   Building,
   Upload,
-  Database,
-  Shield,
-  Download,
-  UploadCloud,
-  Check,
-  Copy,
-  AlertTriangle,
-  RefreshCw,
-  FileCode,
   History,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { SUPABASE_SQL_MIGRATION } from '../../lib/supabase';
-import { formatDateBR } from '../../lib/utils';
+
+function parseLegacyBankFields(agency?: string, account?: string) {
+  if (agency && agency.trim()) {
+    return { bankAgency: agency, bankAccount: account || '' };
+  }
+  const raw = (account || '').trim();
+  const match = raw.match(/^Ag[:.\s]*([^\s/]+)\s*\/\s*C[Cc]?[:.\s]*(.+)$/i);
+  if (match) {
+    return { bankAgency: match[1].trim(), bankAccount: match[2].trim() };
+  }
+  return { bankAgency: agency || '', bankAccount: raw };
+}
 
 export const SettingsView: React.FC = () => {
   const {
     settings,
     updateSettings,
     canAccessFinancial,
-    supabaseStatus,
-    checkSupabase,
-    resetAllData,
-    exportDatabaseJson,
-    importDatabaseJson,
     auditLogs,
     coordinators,
   } = useApp();
+
+  const initialBank = parseLegacyBankFields(settings.bankAgency, settings.bankAccount);
 
   const [agencyName, setAgencyName] = useState(settings.agencyName);
   const [cnpj, setCnpj] = useState(settings.cnpj);
@@ -43,16 +40,12 @@ export const SettingsView: React.FC = () => {
   const [pixKey, setPixKey] = useState(settings.pixKey);
   const [pixKeyType, setPixKeyType] = useState(settings.pixKeyType);
   const [bankName, setBankName] = useState(settings.bankName);
-  const [bankAccount, setBankAccount] = useState(settings.bankAccount);
+  const [bankAgency, setBankAgency] = useState(initialBank.bankAgency);
+  const [bankAccount, setBankAccount] = useState(initialBank.bankAccount);
   const [logoUrl, setLogoUrl] = useState(settings.logoUrl || '');
   const [terms, setTerms] = useState(settings.termsAndConditions || '');
   const [expirationHours, setExpirationHours] = useState(settings.pendingReservationExpirationHours || 48);
 
-  // Supabase credentials
-  const [supabaseUrl, setSupabaseUrl] = useState(settings.supabaseUrl || '');
-  const [supabaseAnonKey, setSupabaseAnonKey] = useState(settings.supabaseAnonKey || '');
-  const [isTestingSupabase, setIsTestingSupabase] = useState(false);
-  const [copiedSql, setCopiedSql] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [auditUserFilter, setAuditUserFilter] = useState('ALL');
   const [auditSearch, setAuditSearch] = useState('');
@@ -84,6 +77,7 @@ export const SettingsView: React.FC = () => {
       pixKey,
       pixKeyType,
       bankName,
+      bankAgency,
       bankAccount,
       logoUrl,
       termsAndConditions: terms,
@@ -93,63 +87,14 @@ export const SettingsView: React.FC = () => {
     setTimeout(() => setSaveSuccess(false), 2500);
   };
 
-  const handleTestAndSaveSupabase = async () => {
-    setIsTestingSupabase(true);
-    const result = await checkSupabase(supabaseUrl, supabaseAnonKey);
-    setIsTestingSupabase(false);
-
-    if (result.success || (supabaseUrl && supabaseAnonKey)) {
-      updateSettings({
-        supabaseUrl,
-        supabaseAnonKey,
-        useSupabase: true,
-      });
-      alert(result.message);
-    } else {
-      alert(`Atenção: ${result.message}`);
-    }
-  };
-
-  const handleCopySql = () => {
-    navigator.clipboard.writeText(SUPABASE_SQL_MIGRATION);
-    setCopiedSql(true);
-    setTimeout(() => setCopiedSql(false), 2000);
-  };
-
-  const handleDownloadBackup = () => {
-    const json = exportDatabaseJson();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `backup_raon_${new Date().toISOString().split('T')[0]}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
-  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = event => {
-      const content = event.target?.result as string;
-      if (content) {
-        const res = importDatabaseJson(content);
-        alert(res.message);
-      }
-    };
-    reader.readAsText(file);
-  };
-
   return (
     <div className="space-y-8 pb-16 max-w-5xl">
       <div>
         <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-          Configurações da Agência & Integrações
+          Configurações da Agência
         </h2>
         <p className="text-xs text-slate-500">
-          Dados institucionais, chave Pix de recebimento, banco de dados Supabase e backups
+          Dados institucionais, chave Pix de recebimento, conta bancária e registro de auditoria
         </p>
       </div>
 
@@ -335,18 +280,33 @@ export const SettingsView: React.FC = () => {
                     type="text"
                     value={bankName}
                     onChange={e => setBankName(e.target.value)}
+                    placeholder="Ex: Nubank, Banco do Brasil..."
                     className="w-full rounded-xl border border-slate-200 p-2 text-xs"
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Agência e Conta Corrente
+                    Agência
+                  </label>
+                  <input
+                    type="text"
+                    value={bankAgency}
+                    onChange={e => setBankAgency(e.target.value)}
+                    placeholder="Ex: 0001"
+                    className="w-full rounded-xl border border-slate-200 p-2 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Conta Corrente
                   </label>
                   <input
                     type="text"
                     value={bankAccount}
                     onChange={e => setBankAccount(e.target.value)}
+                    placeholder="Ex: 12345-6"
                     className="w-full rounded-xl border border-slate-200 p-2 text-xs"
                   />
                 </div>
@@ -398,159 +358,7 @@ export const SettingsView: React.FC = () => {
         </form>
       </div>
 
-      {/* SECTION 2: CONEXÃO SUPABASE / POSTGRESQL */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-6">
-        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <Database className="h-5 w-5 text-emerald-600" />
-            <div>
-              <h3 className="font-bold text-base text-slate-900">
-                Banco de Dados & Autenticação (Supabase PostgreSQL)
-              </h3>
-              <p className="text-xs text-slate-500">
-                Conecte seu banco de dados persistente em nuvem com PostgreSQL e Storage privado
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span
-              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                supabaseStatus.connected
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-amber-100 text-amber-800'
-              }`}
-            >
-              {supabaseStatus.connected ? '● Conectado ao Supabase' : '● Modo Local Seguro'}
-            </span>
-          </div>
-        </div>
-
-        {/* Status Explanation */}
-        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 text-xs text-slate-600 space-y-2">
-          <p className="font-semibold text-slate-800">
-            {supabaseStatus.message}
-          </p>
-          <p>
-            O Raon System funciona de forma 100% autônoma no navegador guardando todos os dados
-            com segurança referencial e sem perder nada entre recargas. Para sincronizar em tempo
-            real entre múltiplos dispositivos ou armazenar arquivos no bucket do Supabase, basta
-            informar a URL e a Anon Key do seu projeto Supabase abaixo.
-          </p>
-        </div>
-
-        {/* Credentials Inputs */}
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Project URL do Supabase
-              </label>
-              <input
-                type="text"
-                placeholder="https://sua-instancia.supabase.co"
-                value={supabaseUrl}
-                onChange={e => setSupabaseUrl(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-mono focus:border-orange-500 focus:outline-hidden"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Anon / Public Key do Supabase
-              </label>
-              <input
-                type="password"
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                value={supabaseAnonKey}
-                onChange={e => setSupabaseAnonKey(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-mono focus:border-orange-500 focus:outline-hidden"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleTestAndSaveSupabase}
-              disabled={isTestingSupabase}
-              className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-4 w-4 ${isTestingSupabase ? 'animate-spin' : ''}`} />
-              <span>{isTestingSupabase ? 'Testando Conexão...' : 'Testar & Conectar Supabase'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* SQL Script Box with Copy Button */}
-        <div className="space-y-2 pt-2 border-t border-slate-100">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-              <FileCode className="h-4 w-4 text-orange-600" />
-              <span>Script SQL de Migração (14 Tabelas, Índices e Storage)</span>
-            </div>
-            <button
-              onClick={handleCopySql}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              {copiedSql ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copiedSql ? 'Copiado!' : 'Copiar Script SQL'}</span>
-            </button>
-          </div>
-
-          <pre className="max-h-44 overflow-y-auto rounded-xl bg-slate-950 p-3 text-[11px] font-mono text-slate-300">
-            {SUPABASE_SQL_MIGRATION}
-          </pre>
-        </div>
-      </div>
-
-      {/* SECTION 3: BACKUP E RESTAURAÇÃO JSON */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100">
-          <Shield className="h-5 w-5 text-blue-600" />
-          <div>
-            <h3 className="font-bold text-base text-slate-900">
-              Cópia de Segurança & Restauração (Backup)
-            </h3>
-            <p className="text-xs text-slate-500">
-              Exporte todos os cadastros, inscrições e relatórios em formato seguro
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4">
-          <button
-            onClick={handleDownloadBackup}
-            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-xs"
-          >
-            <Download className="h-4 w-4 text-blue-600" />
-            <span>Baixar Backup Completo (JSON)</span>
-          </button>
-
-          <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs">
-            <UploadCloud className="h-4 w-4 text-emerald-600" />
-            <span>Restaurar de Arquivo JSON</span>
-            <input
-              type="file"
-              accept=".json"
-              onChange={handleImportBackup}
-              className="hidden"
-            />
-          </label>
-
-          <button
-            onClick={() => {
-              if (confirm('Deseja realmente restaurar os dados de fábrica? Essa ação substituirá os cadastros atuais pelos dados de demonstração da Raon System.')) {
-                resetAllData();
-              }
-            }}
-            className="text-xs text-slate-400 hover:text-rose-600 font-semibold"
-          >
-            Restaurar Dados de Demonstração
-          </button>
-        </div>
-      </div>
-
-      {/* SECTION 4: HISTÓRICO DE AUDITORIA (LOGS RECENTES) */}
+      {/* SECTION 2: HISTÓRICO DE AUDITORIA (LOGS RECENTES) */}
       <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
           <div className="flex items-center gap-2.5">

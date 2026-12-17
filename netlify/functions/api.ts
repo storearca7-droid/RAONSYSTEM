@@ -97,12 +97,12 @@ async function mpHttpsRequest(
   const payload = bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined;
   const parsedUrl = new URL(urlStr);
 
-  const attempt = () =>
+  const attemptHttps = () =>
     new Promise<{ status: number; ok: boolean; data: any }>((resolve, reject) => {
       const headers: Record<string, string | number> = {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json',
-        'User-Agent': 'RaonSystem-SaaS/1.0',
+        'Accept-Encoding': 'identity',
         ...(extraHeaders || {}),
       };
       if (payload !== undefined) {
@@ -147,14 +147,116 @@ async function mpHttpsRequest(
       req.end();
     });
 
+  const attemptFetch = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(urlStr, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(extraHeaders || {}),
+        },
+        body: payload,
+        signal: controller.signal,
+      });
+      const raw = await res.text();
+      let data: any = {};
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        data = { raw };
+      }
+      return { status: res.status, ok: res.ok, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let result: { status: number; ok: boolean; data: any };
   try {
-    return await attempt();
+    result = await attemptHttps();
   } catch (err: any) {
     if (err?.code === 'ECONNRESET' || err?.code === 'ETIMEDOUT') {
-      return await attempt();
+      result = await attemptHttps();
+    } else {
+      throw err;
     }
-    throw err;
   }
+
+  // If edge WAF blocked raw node:https (non-JSON 403/503), retry once using standard fetch
+  if (!result.ok && (result.status === 403 || result.status === 503) && typeof result.data?.raw === 'string') {
+    try {
+      return await attemptFetch();
+    } catch {
+      return result;
+    }
+  }
+
+  return result;
+}
+
+function scrubSensitiveText(text: string): string {
+  return text
+    .replace(/APP_USR-[^\s"']+|TEST-[^\s"']+|Bearer\s+[^\s"']+/gi, '[credencial]')
+    .trim();
+}
+
+function extractMercadoPagoErrorMessage(status: number, data: any, fallback: string): string {
+  const parts: string[] = [];
+  if (typeof data?.message === 'string' && data.message.trim()) {
+    parts.push(data.message.trim());
+  }
+  if (Array.isArray(data?.cause)) {
+    for (const c of data.cause) {
+      const desc =
+        typeof c?.description === 'string' && c.description.trim()
+          ? c.description.trim()
+          : typeof c?.code === 'string' || typeof c?.code === 'number'
+          ? `Código ${c.code}`
+          : '';
+      if (desc && !parts.includes(desc)) {
+        parts.push(desc);
+      }
+    }
+  }
+  if (typeof data?.error_description === 'string' && data.error_description.trim()) {
+    parts.push(data.error_description.trim());
+  } else if (typeof data?.error === 'string' && data.error.trim() && !parts.includes(data.error.trim())) {
+    parts.push(data.error.trim());
+  }
+  if (parts.length === 0 && typeof data?.raw === 'string' && data.raw.trim()) {
+    const cleanedRaw = data.raw
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    if (cleanedRaw) parts.push(cleanedRaw);
+  }
+
+  const detail = scrubSensitiveText(parts.join(' — '));
+  const lower = detail.toLowerCase();
+
+  if (status === 401 || lower.includes('invalid_token') || lower.includes('unauthorized')) {
+    return `Access Token do Mercado Pago inválido ou expirado [HTTP ${status}]. Confira no Netlify se MERCADO_PAGO_ACCESS_TOKEN é o Access Token de Produção completo (começa com APP_USR-..., não a Public Key nem Client Secret, e sem ponto/espaço no final).`;
+  }
+  if (lower.includes('collector') && lower.includes('payer')) {
+    return `O Mercado Pago não permite gerar pagamento usando o mesmo e-mail da conta vendedora [HTTP ${status}]. Teste informando outro e-mail no cadastro.`;
+  }
+  if (status === 400 && (lower.includes('pix') || lower.includes('key') || lower.includes('point_of_interaction'))) {
+    return `Mercado Pago recusou o Pix (${detail}) [HTTP ${status}]. Verifique se sua conta Mercado Pago possui uma Chave Pix ativa.`;
+  }
+  if (status === 403) {
+    return `Acesso recusado pelo Mercado Pago [HTTP 403${detail ? `: ${detail}` : ''}]. Confirme as permissões do Access Token de Produção no painel do Mercado Pago.`;
+  }
+  if (detail) {
+    return `${detail} [Mercado Pago HTTP ${status}]`;
+  }
+  return `${fallback} [HTTP ${status}]`;
 }
 
 function formatSafeNetworkError(err: unknown, baseMessage: string): string {
@@ -164,7 +266,7 @@ function formatSafeNetworkError(err: unknown, baseMessage: string): string {
       : typeof (err as any)?.message === 'string'
       ? (err as any).message
       : '';
-  const safeCode = rawCode.replace(/APP_USR-[^\s]+|Bearer\s+[^\s]+/gi, '[token]').slice(0, 48);
+  const safeCode = scrubSensitiveText(rawCode).slice(0, 48);
   return safeCode ? `${baseMessage} (${safeCode})` : `${baseMessage} Tente novamente.`;
 }
 
@@ -383,13 +485,14 @@ export default async function handler(req: Request): Promise<Response> {
 
       const data = mpResponse.data || {};
       if (!mpResponse.ok) {
-        const apiMsg =
-          typeof data?.message === 'string'
-            ? data.message
-            : 'Não foi possível gerar o Pix no Mercado Pago.';
+        const apiMsg = extractMercadoPagoErrorMessage(
+          mpResponse.status,
+          data,
+          'Não foi possível gerar o Pix no Mercado Pago.'
+        );
         return jsonResponse(
           { message: apiMsg },
-          mpResponse.status >= 400 && mpResponse.status < 500 ? 400 : 502
+          mpResponse.status >= 400 && mpResponse.status < 500 ? mpResponse.status : 502
         );
       }
 
@@ -441,8 +544,14 @@ export default async function handler(req: Request): Promise<Response> {
       const data = mpResponse.data || {};
       if (!mpResponse.ok) {
         return jsonResponse(
-          { message: 'Pagamento não localizado no Mercado Pago.' },
-          mpResponse.status === 404 ? 404 : 502
+          {
+            message: extractMercadoPagoErrorMessage(
+              mpResponse.status,
+              data,
+              'Pagamento não localizado no Mercado Pago.'
+            ),
+          },
+          mpResponse.status === 404 ? 404 : mpResponse.status >= 400 && mpResponse.status < 500 ? mpResponse.status : 502
         );
       }
 
@@ -487,7 +596,16 @@ export default async function handler(req: Request): Promise<Response> {
       const mpResponse = await mpHttpsRequest(searchUrl, 'GET', token);
       const data = mpResponse.data || {};
       if (!mpResponse.ok) {
-        return jsonResponse({ message: 'Não foi possível consultar o pagamento no Mercado Pago.' }, 502);
+        return jsonResponse(
+          {
+            message: extractMercadoPagoErrorMessage(
+              mpResponse.status,
+              data,
+              'Não foi possível consultar o pagamento no Mercado Pago.'
+            ),
+          },
+          mpResponse.status >= 400 && mpResponse.status < 500 ? mpResponse.status : 502
+        );
       }
 
       const results: any[] = Array.isArray(data?.results) ? data.results : [];
@@ -594,12 +712,13 @@ export default async function handler(req: Request): Promise<Response> {
       if (!mpResponse.ok || !data?.init_point) {
         return jsonResponse(
           {
-            message:
-              typeof data?.message === 'string'
-                ? data.message
-                : 'Não foi possível criar o link de checkout no Mercado Pago.',
+            message: extractMercadoPagoErrorMessage(
+              mpResponse.status,
+              data,
+              'Não foi possível criar o link de checkout no Mercado Pago.'
+            ),
           },
-          502
+          mpResponse.status >= 400 && mpResponse.status < 500 ? mpResponse.status : 502
         );
       }
 

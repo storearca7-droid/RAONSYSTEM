@@ -34,18 +34,14 @@ export const RaonLogo: React.FC<RaonLogoProps> = ({
   }
 
   return (
-    <div
-      className={`inline-flex items-center justify-center shrink-0 ${
-        onDark
-          ? 'rounded-2xl bg-white px-3 py-1.5 shadow-sm ring-1 ring-white/20'
-          : ''
-      } ${className}`}
-    >
+    <div className={`inline-flex items-center justify-center shrink-0 ${className}`}>
       <img
         src="/assets/aistudio/image_056ad7c2.png"
         alt="Raon System"
         onError={() => setImgFailed(true)}
-        className={`${HEIGHT_CLASS[size]} w-auto object-contain select-none`}
+        className={`${HEIGHT_CLASS[size]} w-auto object-contain select-none ${
+          onDark ? 'drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]' : ''
+        }`}
       />
     </div>
   );
