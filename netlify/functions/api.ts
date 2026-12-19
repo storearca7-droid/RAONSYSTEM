@@ -31,12 +31,17 @@ interface ServerSaaSAgency {
   paymentMethod: string;
   mercadoPagoPaymentId?: string;
   paidAt?: string;
+  accessExpiresAt?: string;
+  isCourtesyAccess?: boolean;
+  graceDaysGranted?: number;
+  lastManualGrantAt?: string;
+  adminNotes?: string;
   createdAt: string;
 }
 
 interface ServerSaaSNotification {
   id: string;
-  type: 'purchase_approved' | 'boleto_pending' | 'onboarding_completed';
+  type: 'purchase_approved' | 'boleto_pending' | 'onboarding_completed' | 'admin_manual_grant';
   title: string;
   message: string;
   agencyId: string;
@@ -793,6 +798,14 @@ export default async function handler(req: Request): Promise<Response> {
       paymentMethod,
       mercadoPagoPaymentId,
       paidAt: subscriptionStatus === 'active' ? sanitizeText(b.paidAt, 40) || now : undefined,
+      accessExpiresAt: sanitizeText(b.accessExpiresAt, 40) || undefined,
+      isCourtesyAccess: Boolean(b.isCourtesyAccess),
+      graceDaysGranted:
+        Number.isFinite(Number(b.graceDaysGranted)) && Number(b.graceDaysGranted) >= 0
+          ? Math.floor(Number(b.graceDaysGranted))
+          : 0,
+      lastManualGrantAt: sanitizeText(b.lastManualGrantAt, 40) || undefined,
+      adminNotes: sanitizeText(b.adminNotes, 500) || undefined,
       createdAt: sanitizeText(b.createdAt, 40) || now,
     };
 
@@ -853,6 +866,10 @@ export default async function handler(req: Request): Promise<Response> {
 
     const updated: ServerSaaSAgency = {
       ...prev,
+      ownerName: b.ownerName !== undefined ? sanitizeText(b.ownerName, 120) : prev.ownerName,
+      ownerEmail:
+        b.ownerEmail !== undefined ? sanitizeText(b.ownerEmail, 160).toLowerCase() : prev.ownerEmail,
+      ownerPhone: b.ownerPhone !== undefined ? sanitizeText(b.ownerPhone, 32) : prev.ownerPhone,
       agencyName: b.agencyName !== undefined ? sanitizeText(b.agencyName, 140) : prev.agencyName,
       documentType:
         b.documentType === 'CPF' || b.documentType === 'CNPJ' ? b.documentType : prev.documentType,
@@ -873,11 +890,110 @@ export default async function handler(req: Request): Promise<Response> {
         typeof b.hasCompletedOnboarding === 'boolean'
           ? b.hasCompletedOnboarding
           : prev.hasCompletedOnboarding,
+      planId: b.planId !== undefined ? sanitizeText(b.planId, 60) || prev.planId : prev.planId,
+      planName:
+        b.planName !== undefined ? sanitizeText(b.planName, 120) || prev.planName : prev.planName,
+      planAmount:
+        b.planAmount !== undefined && Number.isFinite(Number(b.planAmount)) && Number(b.planAmount) >= 0
+          ? Number(b.planAmount)
+          : prev.planAmount,
+      paymentMethod:
+        b.paymentMethod !== undefined
+          ? sanitizeText(b.paymentMethod, 40) || prev.paymentMethod
+          : prev.paymentMethod,
       subscriptionStatus: nextStatus,
-      paidAt: nextStatus === 'active' ? prev.paidAt || now : prev.paidAt,
+      paidAt:
+        b.paidAt !== undefined
+          ? sanitizeText(b.paidAt, 40) || undefined
+          : nextStatus === 'active'
+          ? prev.paidAt || now
+          : prev.paidAt,
+      accessExpiresAt:
+        b.accessExpiresAt !== undefined
+          ? sanitizeText(b.accessExpiresAt, 40) || undefined
+          : prev.accessExpiresAt,
+      isCourtesyAccess:
+        typeof b.isCourtesyAccess === 'boolean' ? b.isCourtesyAccess : prev.isCourtesyAccess,
+      graceDaysGranted:
+        b.graceDaysGranted !== undefined &&
+        Number.isFinite(Number(b.graceDaysGranted)) &&
+        Number(b.graceDaysGranted) >= 0
+          ? Math.floor(Number(b.graceDaysGranted))
+          : prev.graceDaysGranted,
+      lastManualGrantAt:
+        b.lastManualGrantAt !== undefined
+          ? sanitizeText(b.lastManualGrantAt, 40) || undefined
+          : prev.lastManualGrantAt,
+      adminNotes:
+        b.adminNotes !== undefined ? sanitizeText(b.adminNotes, 500) || undefined : prev.adminNotes,
     };
 
     db.agencies[idx] = updated;
+    if (b.lastManualGrantAt && b.lastManualGrantAt !== prev.lastManualGrantAt) {
+      const expLabel = updated.accessExpiresAt
+        ? new Date(updated.accessExpiresAt).toLocaleDateString('pt-BR')
+        : 'sem vencimento';
+      db.notifications.unshift({
+        id: `notif_${crypto.randomUUID().slice(0, 12)}`,
+        type: 'admin_manual_grant',
+        title: `Liberação Cortesia — ${updated.agencyName || updated.ownerName}`,
+        message: `Raon Admin liberou acesso manual (${updated.planName}) até ${expLabel}.`,
+        agencyId: updated.id,
+        agencyName: updated.agencyName || undefined,
+        ownerName: updated.ownerName,
+        ownerEmail: updated.ownerEmail,
+        ownerPhone: updated.ownerPhone,
+        planId: updated.planId,
+        planName: updated.planName,
+        planAmount: updated.planAmount,
+        paymentMethod: updated.paymentMethod,
+        subscriptionStatus: updated.subscriptionStatus,
+        mercadoPagoPaymentId: updated.mercadoPagoPaymentId,
+        createdAt: now,
+        read: true,
+      });
+    } else if (prev.subscriptionStatus !== 'active' && updated.subscriptionStatus === 'active') {
+      db.notifications.unshift({
+        id: `notif_${crypto.randomUUID().slice(0, 12)}`,
+        type: 'purchase_approved',
+        title: `Pagamento Confirmado — ${updated.planName}`,
+        message: `${updated.ownerName} (${updated.ownerEmail}) teve o pagamento confirmado e a conta foi ativada.`,
+        agencyId: updated.id,
+        agencyName: updated.agencyName || undefined,
+        ownerName: updated.ownerName,
+        ownerEmail: updated.ownerEmail,
+        ownerPhone: updated.ownerPhone,
+        planId: updated.planId,
+        planName: updated.planName,
+        planAmount: updated.planAmount,
+        paymentMethod: updated.paymentMethod,
+        subscriptionStatus: updated.subscriptionStatus,
+        mercadoPagoPaymentId: updated.mercadoPagoPaymentId,
+        createdAt: now,
+        read: false,
+      });
+    } else if (!prev.hasCompletedOnboarding && updated.hasCompletedOnboarding && updated.agencyName) {
+      db.notifications.unshift({
+        id: `notif_${crypto.randomUUID().slice(0, 12)}`,
+        type: 'onboarding_completed',
+        title: `Nova Agência Criada — ${updated.agencyName}`,
+        message: `${updated.ownerName} concluiu o cadastro da agência "${updated.agencyName}" (${updated.city}/${updated.state}) no plano ${updated.planName}.`,
+        agencyId: updated.id,
+        agencyName: updated.agencyName,
+        ownerName: updated.ownerName,
+        ownerEmail: updated.ownerEmail,
+        ownerPhone: updated.ownerPhone,
+        planId: updated.planId,
+        planName: updated.planName,
+        planAmount: updated.planAmount,
+        paymentMethod: updated.paymentMethod,
+        subscriptionStatus: updated.subscriptionStatus,
+        mercadoPagoPaymentId: updated.mercadoPagoPaymentId,
+        createdAt: now,
+        read: false,
+      });
+    }
+
     writeSaasDb(db);
     return jsonResponse({ ok: true, agency: updated });
   }

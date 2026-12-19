@@ -55,6 +55,7 @@ import {
   hashSecret,
 } from '../lib/utils';
 import { normalizeSeatNumber, getEffectiveBusConfig } from '../lib/busSeats';
+import { addDaysToExpiry } from '../lib/saasAccess';
 import { testSupabaseConnection } from '../lib/supabase';
 
 export type ActiveMenu =
@@ -72,6 +73,7 @@ export type ActiveMenu =
 
 export interface SaasFilterPreset {
   status?: 'all' | SubscriptionStatus;
+  accessState?: 'all' | 'expiring' | 'expired' | 'courtesy';
   paymentMethod?: string;
   planId?: string;
 }
@@ -152,6 +154,39 @@ interface AppContextType {
     termsAndConditions?: string;
   }) => { success: boolean; message: string };
   updateAgencySubscriptionStatus: (agencyId: string, status: SubscriptionStatus) => void;
+  grantAgencyGraceDays: (
+    agencyId: string,
+    days: number,
+    note?: string
+  ) => { success: boolean; message: string; newExpiresAt?: string };
+  updateAgencyAccountByAdmin: (
+    agencyId: string,
+    updates: Partial<
+      Pick<
+        AgencyAccount,
+        | 'agencyName'
+        | 'ownerName'
+        | 'ownerEmail'
+        | 'ownerPhone'
+        | 'contactEmail'
+        | 'contactPhone'
+        | 'documentType'
+        | 'documentNumber'
+        | 'city'
+        | 'state'
+        | 'planId'
+        | 'planName'
+        | 'planAmount'
+        | 'paymentMethod'
+        | 'subscriptionStatus'
+        | 'accessExpiresAt'
+        | 'isCourtesyAccess'
+        | 'graceDaysGranted'
+        | 'adminNotes'
+        | 'paidAt'
+      >
+    >
+  ) => { success: boolean; message: string };
   deleteAgencyAccount: (agencyId: string) => { success: boolean; message: string };
   login: (
     identifier?: string,
@@ -1322,6 +1357,203 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }).catch(() => {});
   };
 
+  const grantAgencyGraceDays = (
+    agencyId: string,
+    days: number,
+    note?: string
+  ): { success: boolean; message: string; newExpiresAt?: string } => {
+    if (!isRaonAdmin) {
+      return { success: false, message: 'Apenas o Raon Admin pode liberar dias extras.' };
+    }
+    const cleanDays = Math.floor(Number(days));
+    if (!Number.isFinite(cleanDays) || cleanDays < 1 || cleanDays > 3650) {
+      return { success: false, message: 'Informe uma quantidade válida de dias (1 a 3650).' };
+    }
+    const target = agencies.find(a => a.id === agencyId);
+    if (!target) {
+      return { success: false, message: 'Cliente SaaS não encontrado.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const newExpiresAt = addDaysToExpiry(target.accessExpiresAt, cleanDays);
+    const totalGrace = (target.graceDaysGranted || 0) + cleanDays;
+    const updatedNotes = note?.trim()
+      ? target.adminNotes
+        ? `${target.adminNotes} | +${cleanDays}d (${new Date().toLocaleDateString('pt-BR')}): ${note.trim()}`
+        : `+${cleanDays}d (${new Date().toLocaleDateString('pt-BR')}): ${note.trim()}`
+      : target.adminNotes;
+
+    setAgencies(prev =>
+      prev.map(a =>
+        a.id === agencyId
+          ? {
+              ...a,
+              subscriptionStatus: 'active',
+              accessExpiresAt: newExpiresAt,
+              isCourtesyAccess: true,
+              graceDaysGranted: totalGrace,
+              lastManualGrantAt: nowIso,
+              adminNotes: updatedNotes,
+            }
+          : a
+      )
+    );
+
+    const formattedExpiry = new Date(newExpiresAt).toLocaleDateString('pt-BR');
+    const localNotif: SaaSNotification = {
+      id: `notif_grant_${generateId()}`,
+      type: 'admin_manual_grant',
+      title: `Liberação Cortesia (+${cleanDays} dias) — ${target.agencyName || target.ownerName}`,
+      message: `Acesso ativado manualmente até ${formattedExpiry}${note?.trim() ? ` (${note.trim()})` : ''}.`,
+      agencyId: target.id,
+      agencyName: target.agencyName || undefined,
+      ownerName: target.ownerName,
+      ownerEmail: target.ownerEmail,
+      ownerPhone: target.ownerPhone,
+      planId: target.planId,
+      planName: target.planName,
+      planAmount: target.planAmount,
+      paymentMethod: target.paymentMethod || 'Pix',
+      subscriptionStatus: 'active',
+      createdAt: nowIso,
+      read: true,
+    };
+    setSaasNotifications(prev => [localNotif, ...prev]);
+
+    fetch(`/api/saas/agencies/${agencyId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subscriptionStatus: 'active',
+        accessExpiresAt: newExpiresAt,
+        isCourtesyAccess: true,
+        graceDaysGranted: totalGrace,
+        lastManualGrantAt: nowIso,
+        adminNotes: updatedNotes || '',
+      }),
+    }).catch(() => {});
+
+    return {
+      success: true,
+      newExpiresAt,
+      message: `Acesso liberado por +${cleanDays} dias (válido até ${formattedExpiry}) para "${target.agencyName || target.ownerName}".`,
+    };
+  };
+
+  const updateAgencyAccountByAdmin = (
+    agencyId: string,
+    updates: Partial<
+      Pick<
+        AgencyAccount,
+        | 'agencyName'
+        | 'ownerName'
+        | 'ownerEmail'
+        | 'ownerPhone'
+        | 'contactEmail'
+        | 'contactPhone'
+        | 'documentType'
+        | 'documentNumber'
+        | 'city'
+        | 'state'
+        | 'planId'
+        | 'planName'
+        | 'planAmount'
+        | 'paymentMethod'
+        | 'subscriptionStatus'
+        | 'accessExpiresAt'
+        | 'isCourtesyAccess'
+        | 'graceDaysGranted'
+        | 'adminNotes'
+        | 'paidAt'
+      >
+    >
+  ): { success: boolean; message: string } => {
+    if (!isRaonAdmin) {
+      return { success: false, message: 'Apenas o Raon Admin pode editar clientes SaaS.' };
+    }
+    const target = agencies.find(a => a.id === agencyId);
+    if (!target) {
+      return { success: false, message: 'Cliente SaaS não encontrado.' };
+    }
+
+    const cleanUpdates = {
+      ...updates,
+      ownerEmail: updates.ownerEmail ? updates.ownerEmail.trim().toLowerCase() : updates.ownerEmail,
+      contactEmail: updates.contactEmail
+        ? updates.contactEmail.trim().toLowerCase()
+        : updates.contactEmail,
+      agencyName: updates.agencyName !== undefined ? updates.agencyName.trim() : undefined,
+      ownerName: updates.ownerName !== undefined ? updates.ownerName.trim() : undefined,
+      ownerPhone: updates.ownerPhone !== undefined ? updates.ownerPhone.trim() : undefined,
+      contactPhone: updates.contactPhone !== undefined ? updates.contactPhone.trim() : undefined,
+    };
+
+    const nextAgencyName = cleanUpdates.agencyName ?? target.agencyName;
+    const nextPlanName = cleanUpdates.planName ?? target.planName;
+
+    setAgencies(prev =>
+      prev.map(a => {
+        if (a.id !== agencyId) return a;
+        return {
+          ...a,
+          ...(cleanUpdates.agencyName !== undefined ? { agencyName: cleanUpdates.agencyName } : {}),
+          ...(cleanUpdates.ownerName !== undefined ? { ownerName: cleanUpdates.ownerName } : {}),
+          ...(cleanUpdates.ownerEmail !== undefined ? { ownerEmail: cleanUpdates.ownerEmail } : {}),
+          ...(cleanUpdates.ownerPhone !== undefined ? { ownerPhone: cleanUpdates.ownerPhone } : {}),
+          ...(cleanUpdates.contactEmail !== undefined
+            ? { contactEmail: cleanUpdates.contactEmail }
+            : {}),
+          ...(cleanUpdates.contactPhone !== undefined
+            ? { contactPhone: cleanUpdates.contactPhone }
+            : {}),
+          ...(cleanUpdates.documentType !== undefined
+            ? { documentType: cleanUpdates.documentType }
+            : {}),
+          ...(cleanUpdates.documentNumber !== undefined
+            ? { documentNumber: cleanUpdates.documentNumber }
+            : {}),
+          ...(cleanUpdates.city !== undefined ? { city: cleanUpdates.city } : {}),
+          ...(cleanUpdates.state !== undefined ? { state: cleanUpdates.state } : {}),
+          ...(cleanUpdates.planId !== undefined ? { planId: cleanUpdates.planId } : {}),
+          ...(cleanUpdates.planName !== undefined ? { planName: cleanUpdates.planName } : {}),
+          ...(cleanUpdates.planAmount !== undefined ? { planAmount: cleanUpdates.planAmount } : {}),
+          ...(cleanUpdates.paymentMethod !== undefined
+            ? { paymentMethod: cleanUpdates.paymentMethod }
+            : {}),
+          ...(cleanUpdates.subscriptionStatus !== undefined
+            ? { subscriptionStatus: cleanUpdates.subscriptionStatus }
+            : {}),
+          ...('accessExpiresAt' in updates
+            ? { accessExpiresAt: updates.accessExpiresAt || undefined }
+            : {}),
+          ...(cleanUpdates.isCourtesyAccess !== undefined
+            ? { isCourtesyAccess: cleanUpdates.isCourtesyAccess }
+            : {}),
+          ...(cleanUpdates.graceDaysGranted !== undefined
+            ? { graceDaysGranted: cleanUpdates.graceDaysGranted }
+            : {}),
+          ...('adminNotes' in updates ? { adminNotes: updates.adminNotes?.trim() || undefined } : {}),
+          ...('paidAt' in updates ? { paidAt: updates.paidAt || undefined } : {}),
+        };
+      })
+    );
+
+    fetch(`/api/saas/agencies/${agencyId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...cleanUpdates,
+        accessExpiresAt: 'accessExpiresAt' in updates ? updates.accessExpiresAt || '' : undefined,
+        adminNotes: 'adminNotes' in updates ? updates.adminNotes?.trim() || '' : undefined,
+      }),
+    }).catch(() => {});
+
+    return {
+      success: true,
+      message: `Cliente "${nextAgencyName || target.ownerName}" atualizado (${nextPlanName}).`,
+    };
+  };
+
   const deleteAgencyAccount = (agencyId: string): { success: boolean; message: string } => {
     if (!isRaonAdmin) return { success: false, message: 'Apenas o Raon Admin pode remover agências.' };
     if (agencyId === INITIAL_DEMO_AGENCY.id) {
@@ -1387,6 +1619,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           success: false,
           message: 'A assinatura da agência vinculada está pendente ou suspensa no momento.',
+        };
+      }
+      if (
+        !matchedAgency.isDemo &&
+        matchedAgency.planId !== 'vitalicio_personalizado' &&
+        matchedAgency.accessExpiresAt &&
+        new Date(matchedAgency.accessExpiresAt).getTime() < Date.now()
+      ) {
+        return {
+          success: false,
+          message: 'O período de acesso da agência expirou. Peça ao responsável para renovar junto à Raon System.',
         };
       }
       if (!matchedCoord.isActive) {
@@ -1599,6 +1842,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return {
         success: false,
         message: 'Sua assinatura está suspensa. Entre em contato com a equipe Raon System para reativar.',
+      };
+    }
+
+    if (
+      !agency.isDemo &&
+      agency.planId !== 'vitalicio_personalizado' &&
+      agency.accessExpiresAt &&
+      new Date(agency.accessExpiresAt).getTime() < Date.now()
+    ) {
+      const expiredStr = new Date(agency.accessExpiresAt).toLocaleDateString('pt-BR');
+      return {
+        success: false,
+        message: `Seu acesso expirou em ${expiredStr}. Entre em contato com a equipe Raon System para renovar ou solicitar liberação.`,
       };
     }
 
@@ -3167,6 +3423,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         registerSaaSAgency,
         completeAgencyOnboarding,
         updateAgencySubscriptionStatus,
+        grantAgencyGraceDays,
+        updateAgencyAccountByAdmin,
         deleteAgencyAccount,
         login,
         logout,

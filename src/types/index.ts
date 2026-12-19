@@ -405,13 +405,18 @@ export interface AgencyAccount {
   paymentMethod?: PaymentMethod;
   mercadoPagoPaymentId?: string;
   paidAt?: string;
+  accessExpiresAt?: string;
+  isCourtesyAccess?: boolean;
+  graceDaysGranted?: number;
+  lastManualGrantAt?: string;
+  adminNotes?: string;
   createdAt: string;
   isDemo?: boolean;
 }
 
 export interface SaaSNotification {
   id: string;
-  type: 'purchase_approved' | 'boleto_pending' | 'onboarding_completed';
+  type: 'purchase_approved' | 'boleto_pending' | 'onboarding_completed' | 'admin_manual_grant';
   title: string;
   message: string;
   agencyId: string;

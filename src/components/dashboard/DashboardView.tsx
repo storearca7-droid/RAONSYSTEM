@@ -36,6 +36,7 @@ import {
   buildBirthdayWhatsAppMessage,
   enrichAndSortTravelersByBirthday,
 } from '../../lib/birthdays';
+import { getAgencyAccessInfo } from '../../lib/saasAccess';
 
 interface DashboardViewProps {
   onOpenNewTripModal: () => void;
@@ -75,6 +76,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
     planNoSetup: agencies.filter(a => a.planId === 'mensal_sem_implantacao').length,
     planWithSetup: agencies.filter(a => a.planId === 'mensal_com_implantacao').length,
     planCustomApp: agencies.filter(a => a.planId === 'vitalicio_personalizado').length,
+    expired: agencies.filter(a => getAgencyAccessInfo(a).isExpired).length,
+    expiringSoon: agencies.filter(a => getAgencyAccessInfo(a).isExpiringSoon).length,
+    courtesy: agencies.filter(a => a.isCourtesyAccess).length,
   };
 
   // Birthday metrics for immediate notifications & upcoming alerts
@@ -265,6 +269,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenNewTripModal
               <span className="text-[10px] text-sky-200/80">Boletos emitidos</span>
             </button>
           </div>
+
+          {(saasMetrics.expired > 0 || saasMetrics.expiringSoon > 0 || saasMetrics.courtesy > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {saasMetrics.expired > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openSaasClientsWithFilter({ accessState: 'expired' })}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 px-3 py-1.5 text-[11px] font-bold text-rose-200 hover:bg-rose-500/30 transition-colors"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>{saasMetrics.expired} vencida{saasMetrics.expired > 1 ? 's' : ''} (gerenciar renovação)</span>
+                </button>
+              )}
+              {saasMetrics.expiringSoon > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openSaasClientsWithFilter({ accessState: 'expiring' })}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 px-3 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 transition-colors"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>{saasMetrics.expiringSoon} a vencer em até 7 dias</span>
+                </button>
+              )}
+              {saasMetrics.courtesy > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openSaasClientsWithFilter({ accessState: 'courtesy' })}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 px-3 py-1.5 text-[11px] font-bold text-sky-100 hover:bg-sky-500/30 transition-colors"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>{saasMetrics.courtesy} com liberação cortesia</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Plans Breakdown */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

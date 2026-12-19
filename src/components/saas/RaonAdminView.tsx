@@ -26,10 +26,22 @@ import {
   Rocket,
   Crown,
   FilterX,
+  CalendarPlus,
+  Pencil,
+  Gift,
+  AlertTriangle,
+  X,
+  StickyNote,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { AgencyAccount, SubscriptionStatus } from '../../types';
+import { AgencyAccount, PaymentMethod, SubscriptionStatus } from '../../types';
 import { formatBRL, formatDateBR, formatPhoneBR, buildWhatsAppLink } from '../../lib/utils';
+import {
+  getAgencyAccessInfo,
+  addDaysToExpiry,
+  toDateInputValue,
+  fromDateInputValue,
+} from '../../lib/saasAccess';
 import { WhatsAppIcon } from '../common/WhatsAppIcon';
 
 export const RaonAdminView: React.FC = () => {
@@ -41,6 +53,8 @@ export const RaonAdminView: React.FC = () => {
     setSaasFilterPreset,
     getAgencyStats,
     updateAgencySubscriptionStatus,
+    grantAgencyGraceDays,
+    updateAgencyAccountByAdmin,
     deleteAgencyAccount,
     saasConfig,
     updateSaasConfig,
@@ -56,6 +70,9 @@ export const RaonAdminView: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | SubscriptionStatus>(
     saasFilterPreset.status || 'all'
   );
+  const [accessStateFilter, setAccessStateFilter] = useState<
+    'all' | 'expiring' | 'expired' | 'courtesy'
+  >(saasFilterPreset.accessState || 'all');
   const [paymentFilter, setPaymentFilter] = useState<string>(
     saasFilterPreset.paymentMethod || 'all'
   );
@@ -63,8 +80,32 @@ export const RaonAdminView: React.FC = () => {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
 
+  // Full Client Edit Modal State
+  const [editingAgency, setEditingAgency] = useState<AgencyAccount | null>(null);
+  const [editAgencyName, setEditAgencyName] = useState('');
+  const [editOwnerName, setEditOwnerName] = useState('');
+  const [editOwnerEmail, setEditOwnerEmail] = useState('');
+  const [editOwnerPhone, setEditOwnerPhone] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editState, setEditState] = useState('');
+  const [editPlanId, setEditPlanId] = useState('');
+  const [editPlanName, setEditPlanName] = useState('');
+  const [editPlanAmount, setEditPlanAmount] = useState('0');
+  const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>('Pix');
+  const [editStatus, setEditStatus] = useState<SubscriptionStatus>('active');
+  const [editExpiryDate, setEditExpiryDate] = useState('');
+  const [editIsCourtesy, setEditIsCourtesy] = useState(false);
+  const [editAdminNotes, setEditAdminNotes] = useState('');
+
+  // Custom in-page Delete & Grace Grant Modals (avoids native alert/confirm)
+  const [deletingAgency, setDeletingAgency] = useState<AgencyAccount | null>(null);
+  const [graceModalAgency, setGraceModalAgency] = useState<AgencyAccount | null>(null);
+  const [customGraceDays, setCustomGraceDays] = useState('10');
+  const [customGraceNote, setCustomGraceNote] = useState('');
+
   useEffect(() => {
     setStatusFilter(saasFilterPreset.status || 'all');
+    setAccessStateFilter(saasFilterPreset.accessState || 'all');
     setPaymentFilter(saasFilterPreset.paymentMethod || 'all');
     setPlanFilter(saasFilterPreset.planId || 'all');
   }, [saasFilterPreset]);
@@ -108,6 +149,7 @@ export const RaonAdminView: React.FC = () => {
 
   const filteredAgencies = agencies.filter(ag => {
     const q = search.trim().toLowerCase();
+    const accessInfo = getAgencyAccessInfo(ag);
     const matchesSearch =
       !q ||
       ag.agencyName.toLowerCase().includes(q) ||
@@ -116,10 +158,21 @@ export const RaonAdminView: React.FC = () => {
       ag.documentNumber.toLowerCase().includes(q) ||
       ag.city.toLowerCase().includes(q);
     const matchesStatus = statusFilter === 'all' || ag.subscriptionStatus === statusFilter;
+    const matchesAccessState =
+      accessStateFilter === 'all' ||
+      (accessStateFilter === 'expired' && accessInfo.isExpired) ||
+      (accessStateFilter === 'expiring' && accessInfo.isExpiringSoon) ||
+      (accessStateFilter === 'courtesy' && Boolean(ag.isCourtesyAccess));
     const matchesPayment =
       paymentFilter === 'all' || (ag.paymentMethod || 'Pix') === paymentFilter;
     const matchesPlan = planFilter === 'all' || ag.planId === planFilter;
-    return matchesSearch && matchesStatus && matchesPayment && matchesPlan;
+    return (
+      matchesSearch &&
+      matchesStatus &&
+      matchesAccessState &&
+      matchesPayment &&
+      matchesPlan
+    );
   });
 
   const activeAgenciesCount = agencies.filter(a => a.subscriptionStatus === 'active').length;
@@ -131,33 +184,104 @@ export const RaonAdminView: React.FC = () => {
     a => a.subscriptionStatus === 'active' && a.paymentMethod === 'Cartão de Crédito'
   ).length;
   const boletoCount = agencies.filter(a => a.paymentMethod === 'Boleto').length;
+  const expiredCount = agencies.filter(a => getAgencyAccessInfo(a).isExpired).length;
+  const expiringSoonCount = agencies.filter(a => getAgencyAccessInfo(a).isExpiringSoon).length;
+  const courtesyCount = agencies.filter(a => Boolean(a.isCourtesyAccess)).length;
   const planNoSetupCount = agencies.filter(a => a.planId === 'mensal_sem_implantacao').length;
   const planWithSetupCount = agencies.filter(a => a.planId === 'mensal_com_implantacao').length;
   const planCustomAppCount = agencies.filter(a => a.planId === 'vitalicio_personalizado').length;
 
   const hasActiveFilters =
-    statusFilter !== 'all' || paymentFilter !== 'all' || planFilter !== 'all' || search.trim() !== '';
+    statusFilter !== 'all' ||
+    accessStateFilter !== 'all' ||
+    paymentFilter !== 'all' ||
+    planFilter !== 'all' ||
+    search.trim() !== '';
 
   const applyFilterPreset = (preset: {
     status?: 'all' | SubscriptionStatus;
+    accessState?: 'all' | 'expiring' | 'expired' | 'courtesy';
     paymentMethod?: string;
     planId?: string;
   }) => {
     setTab('agencies');
     const next = {
       status: preset.status || 'all',
+      accessState: preset.accessState || 'all',
       paymentMethod: preset.paymentMethod || 'all',
       planId: preset.planId || 'all',
     };
     setSaasFilterPreset(next);
     setStatusFilter(next.status);
+    setAccessStateFilter(next.accessState);
     setPaymentFilter(next.paymentMethod);
     setPlanFilter(next.planId);
   };
 
   const clearAllFilters = () => {
     setSearch('');
-    applyFilterPreset({ status: 'all', paymentMethod: 'all', planId: 'all' });
+    applyFilterPreset({ status: 'all', accessState: 'all', paymentMethod: 'all', planId: 'all' });
+  };
+
+  const openEditModal = (ag: AgencyAccount) => {
+    setEditingAgency(ag);
+    setEditAgencyName(ag.agencyName || '');
+    setEditOwnerName(ag.ownerName || '');
+    setEditOwnerEmail(ag.ownerEmail || '');
+    setEditOwnerPhone(ag.contactPhone || ag.ownerPhone || '');
+    setEditCity(ag.city || '');
+    setEditState(ag.state || '');
+    setEditPlanId(ag.planId || '');
+    setEditPlanName(ag.planName || '');
+    setEditPlanAmount(String(ag.planAmount ?? 0));
+    setEditPaymentMethod(ag.paymentMethod || 'Pix');
+    setEditStatus(ag.subscriptionStatus);
+    setEditExpiryDate(toDateInputValue(ag.accessExpiresAt));
+    setEditIsCourtesy(Boolean(ag.isCourtesyAccess));
+    setEditAdminNotes(ag.adminNotes || '');
+  };
+
+  const handleSaveEditedAgency = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAgency) return;
+    const parsedAmount = parseFloat(editPlanAmount.replace(',', '.'));
+    const res = updateAgencyAccountByAdmin(editingAgency.id, {
+      agencyName: editAgencyName,
+      ownerName: editOwnerName,
+      ownerEmail: editOwnerEmail,
+      ownerPhone: editOwnerPhone,
+      contactPhone: editOwnerPhone,
+      city: editCity,
+      state: editState.toUpperCase().slice(0, 2),
+      planId: editPlanId,
+      planName: editPlanName,
+      planAmount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
+      paymentMethod: editPaymentMethod,
+      subscriptionStatus: editStatus,
+      accessExpiresAt: editExpiryDate ? fromDateInputValue(editExpiryDate) : undefined,
+      isCourtesyAccess: editIsCourtesy,
+      adminNotes: editAdminNotes,
+    });
+    showToast(res.success ? 'success' : 'error', res.message);
+    if (res.success) setEditingAgency(null);
+  };
+
+  const handleQuickGraceDays = (ag: AgencyAccount, days: number, note?: string) => {
+    const res = grantAgencyGraceDays(ag.id, days, note);
+    showToast(res.success ? 'success' : 'error', res.message);
+  };
+
+  const handleConfirmCustomGrace = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!graceModalAgency) return;
+    const days = parseInt(customGraceDays, 10);
+    const res = grantAgencyGraceDays(graceModalAgency.id, days, customGraceNote);
+    showToast(res.success ? 'success' : 'error', res.message);
+    if (res.success) {
+      setGraceModalAgency(null);
+      setCustomGraceNote('');
+      setCustomGraceDays('10');
+    }
   };
 
   const platformTotals = agencies.reduce(
@@ -621,24 +745,47 @@ export const RaonAdminView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
-                  { id: 'all', label: 'Todas' },
-                  { id: 'active', label: 'Ativas / Pagas' },
-                  { id: 'pending_payment', label: 'Aguardando Pagamento' },
-                  { id: 'suspended', label: 'Suspensas' },
-                ].map(f => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setStatusFilter(f.id as any)}
-                    className={`min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-                      statusFilter === f.id
-                        ? 'bg-[#0066FF] text-white'
-                        : 'bg-slate-50 border border-slate-200 text-slate-600 hover:border-blue-300'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+                  { id: 'all', label: 'Todas', type: 'status' as const },
+                  { id: 'active', label: `Ativas (${activeAgenciesCount})`, type: 'status' as const },
+                  { id: 'pending_payment', label: `Pendentes (${pendingAgenciesCount})`, type: 'status' as const },
+                  { id: 'suspended', label: 'Suspensas', type: 'status' as const },
+                  { id: 'expiring', label: `A Vencer 7d (${expiringSoonCount})`, type: 'access' as const },
+                  { id: 'expired', label: `Vencidas (${expiredCount})`, type: 'access' as const },
+                  { id: 'courtesy', label: `Cortesia (${courtesyCount})`, type: 'access' as const },
+                ].map(f => {
+                  const isActive =
+                    f.type === 'status'
+                      ? statusFilter === f.id && accessStateFilter === 'all'
+                      : accessStateFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        if (f.type === 'status') {
+                          setStatusFilter(f.id as any);
+                          setAccessStateFilter('all');
+                        } else {
+                          setStatusFilter('all');
+                          setAccessStateFilter(f.id as any);
+                        }
+                      }}
+                      className={`min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                        isActive
+                          ? f.id === 'expired'
+                            ? 'bg-rose-600 text-white'
+                            : f.id === 'expiring'
+                            ? 'bg-amber-500 text-white'
+                            : f.id === 'courtesy'
+                            ? 'bg-[#FF6B00] text-white'
+                            : 'bg-[#0066FF] text-white'
+                          : 'bg-slate-50 border border-slate-200 text-slate-600 hover:border-blue-300'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
               </div>
               <span className="text-xs font-semibold text-slate-500">
                 Exibindo <strong className="text-slate-900">{filteredAgencies.length}</strong> de{' '}
@@ -658,12 +805,18 @@ export const RaonAdminView: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {filteredAgencies.map((ag: AgencyAccount) => {
                 const stats = getAgencyStats(ag.id);
+                const accessInfo = getAgencyAccessInfo(ag);
                 const isCurrentlyViewing = ag.id === viewingAgencyId;
+                const contactPhone = ag.contactPhone || ag.ownerPhone;
                 return (
                   <div
                     key={ag.id}
                     className={`rounded-2xl border bg-white p-5 shadow-2xs transition-all space-y-4 ${
-                      isCurrentlyViewing ? 'border-2 border-[#0066FF]' : 'border-slate-200'
+                      isCurrentlyViewing
+                        ? 'border-2 border-[#0066FF]'
+                        : accessInfo.isExpired && !ag.isDemo
+                        ? 'border-rose-300'
+                        : 'border-slate-200'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -686,12 +839,19 @@ export const RaonAdminView: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="shrink-0 text-right">
+                      <div className="shrink-0 flex flex-col items-end gap-1">
                         {ag.subscriptionStatus === 'active' ? (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 uppercase">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Ativa
-                          </span>
+                          accessInfo.isExpired && !ag.isDemo ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 uppercase">
+                              <AlertTriangle className="h-3 w-3" />
+                              Vencida
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 uppercase">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Ativa
+                            </span>
+                          )
                         ) : ag.subscriptionStatus === 'pending_payment' ? (
                           <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 uppercase">
                             <Clock className="h-3 w-3" />
@@ -701,6 +861,12 @@ export const RaonAdminView: React.FC = () => {
                           <span className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 uppercase">
                             <Ban className="h-3 w-3" />
                             Suspensa
+                          </span>
+                        )}
+                        {ag.isCourtesyAccess && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                            <Gift className="h-3 w-3" />
+                            Cortesia{ag.graceDaysGranted ? ` (+${ag.graceDaysGranted}d)` : ''}
                           </span>
                         )}
                       </div>
@@ -714,7 +880,7 @@ export const RaonAdminView: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5 truncate">
                         <Phone className="h-3.5 w-3.5 text-[#0066FF] shrink-0" />
-                        <span>{formatPhoneBR(ag.contactPhone || ag.ownerPhone) || '-'}</span>
+                        <span>{formatPhoneBR(contactPhone) || '-'}</span>
                       </div>
                       <div className="flex items-center gap-1.5 truncate">
                         <CreditCard className="h-3.5 w-3.5 text-[#FF6B00] shrink-0" />
@@ -750,8 +916,16 @@ export const RaonAdminView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* SaaS Subscription & Payment Tracking Strip */}
-                    <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3 text-[11px] text-slate-700 space-y-1">
+                    {/* SaaS Subscription, Renewal & Payment Tracking Strip */}
+                    <div
+                      className={`rounded-xl border p-3 text-[11px] space-y-1.5 ${
+                        accessInfo.isExpired && !ag.isDemo
+                          ? 'border-rose-200 bg-rose-50/70 text-rose-900'
+                          : accessInfo.isExpiringSoon && !ag.isDemo
+                          ? 'border-amber-200 bg-amber-50/70 text-amber-900'
+                          : 'border-blue-100 bg-blue-50/50 text-slate-700'
+                      }`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span>
                           Plano: <strong className="text-[#071936]">{ag.planName}</strong>
@@ -760,24 +934,64 @@ export const RaonAdminView: React.FC = () => {
                           {formatBRL(ag.planAmount)} · {ag.paymentMethod || 'Pix'}
                         </span>
                       </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold">{accessInfo.label}</span>
+                        <span className="text-slate-500">
+                          {ag.hasCompletedOnboarding ? 'Agência configurada' : 'Aguardando 1º acesso'}
+                        </span>
+                      </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500">
                         <span>
                           {ag.subscriptionStatus === 'active'
-                            ? `Pago / Ativo${ag.paidAt ? ` em ${formatDateBR(ag.paidAt)}` : ''}`
+                            ? `Entrada${ag.paidAt ? ` em ${formatDateBR(ag.paidAt)}` : ' ativa'}`
                             : ag.subscriptionStatus === 'pending_payment'
                             ? 'Aguardando pagamento / compensação'
-                            : 'Assinatura suspensa'}
+                            : 'Assinatura suspensa pelo admin'}
                           {ag.mercadoPagoPaymentId && (
                             <span className="ml-1.5 font-mono text-[#0066FF] font-bold">
                               · MP #{ag.mercadoPagoPaymentId}
                             </span>
                           )}
                         </span>
-                        <span>
-                          {ag.hasCompletedOnboarding ? 'Agência configurada' : 'Aguardando 1º acesso'}
-                        </span>
                       </div>
+                      {ag.adminNotes && (
+                        <div className="flex items-start gap-1.5 pt-1 border-t border-black/5 text-[11px] text-slate-700">
+                          <StickyNote className="h-3.5 w-3.5 text-[#FF6B00] shrink-0 mt-0.5" />
+                          <span>{ag.adminNotes}</span>
+                        </div>
+                      )}
                     </div>
+
+                    {/* Quick Grace-Days Bar (liberar dias extras sem pagamento) */}
+                    {!ag.isDemo && (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-orange-50/70 border border-orange-200/70 px-3 py-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-orange-900 mr-1">
+                          <CalendarPlus className="h-3.5 w-3.5 text-[#FF6B00]" />
+                          Liberar dias grátis:
+                        </span>
+                        {[7, 15, 30].map(d => (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => handleQuickGraceDays(ag, d)}
+                            className="rounded-lg bg-white border border-orange-200 px-2.5 py-1 text-[11px] font-extrabold text-orange-700 hover:bg-[#FF6B00] hover:text-white hover:border-[#FF6B00] transition-colors"
+                          >
+                            +{d}d
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGraceModalAgency(ag);
+                            setCustomGraceDays('10');
+                            setCustomGraceNote('');
+                          }}
+                          className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF] transition-colors"
+                        >
+                          Personalizar
+                        </button>
+                      </div>
+                    )}
 
                     {/* Actions */}
                     <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
@@ -787,27 +1001,50 @@ export const RaonAdminView: React.FC = () => {
                         className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0066FF] to-[#0099FF] px-3 py-2 text-xs font-bold text-white hover:from-[#0052CC] hover:to-[#0088EE]"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        <span>Acessar Dados da Agência</span>
+                        <span>Ver Dados</span>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(ag)}
+                        title="Editar plano, valor, status, vencimento e dados do cliente"
+                        className="min-h-[40px] flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Editar</span>
+                      </button>
+
+                      {contactPhone && (
+                        <a
+                          href={buildWhatsAppLink(
+                            contactPhone,
+                            `Olá ${ag.ownerName}! Aqui é da equipe Raon System sobre a assinatura da sua agência ${ag.agencyName || ''} (${ag.planName}).`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Chamar cliente no WhatsApp"
+                          className="min-h-[40px] flex items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[#128C7E] hover:bg-emerald-100"
+                        >
+                          <WhatsAppIcon variant="brand" className="h-4 w-4" />
+                        </a>
+                      )}
 
                       <button
                         type="button"
                         onClick={() => selectAgencyForAdmin(ag.id, 'trips')}
                         title="Ver viagens desta agência"
-                        className="min-h-[40px] flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF]"
+                        className="min-h-[40px] flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF]"
                       >
                         <Compass className="h-3.5 w-3.5" />
-                        <span>Viagens</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => selectAgencyForAdmin(ag.id, 'travelers')}
                         title="Ver viajantes desta agência"
-                        className="min-h-[40px] flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF]"
+                        className="min-h-[40px] flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0066FF] hover:text-[#0066FF]"
                       >
                         <Users className="h-3.5 w-3.5" />
-                        <span>Viajantes</span>
                       </button>
 
                       {ag.subscriptionStatus === 'pending_payment' && ag.mercadoPagoPaymentId && (
@@ -829,7 +1066,7 @@ export const RaonAdminView: React.FC = () => {
                           }}
                           className="min-h-[40px] rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                         >
-                          Liberar Acesso
+                          Ativar
                         </button>
                       ) : (
                         !ag.isDemo && (
@@ -849,13 +1086,8 @@ export const RaonAdminView: React.FC = () => {
                       {!ag.isDemo && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (confirm(`Remover a agência "${ag.agencyName || ag.ownerName}"?`)) {
-                              const res = deleteAgencyAccount(ag.id);
-                              showToast(res.success ? 'success' : 'error', res.message);
-                            }
-                          }}
-                          title="Excluir agência"
+                          onClick={() => setDeletingAgency(ag)}
+                          title="Excluir cliente SaaS"
                           className="min-h-[40px] rounded-xl p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -1127,6 +1359,347 @@ export const RaonAdminView: React.FC = () => {
                 <WhatsAppIcon variant="brand" className="h-4 w-4" />
                 <span>Testar WhatsApp Comercial</span>
               </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDITAR CLIENTE SAAS */}
+      {editingAgency && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071936]/70 backdrop-blur-xs p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white shadow-2xl border border-slate-200">
+            <div className="sticky top-0 flex items-center justify-between gap-4 border-b border-slate-100 bg-white px-6 py-4 rounded-t-3xl">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Gerenciar Cliente SaaS
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {editingAgency.agencyName || editingAgency.ownerName} · {editingAgency.ownerEmail}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingAgency(null)}
+                className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedAgency} className="p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nome da Agência</label>
+                  <input
+                    type="text"
+                    value={editAgencyName}
+                    onChange={e => setEditAgencyName(e.target.value)}
+                    placeholder="Nome comercial"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Responsável</label>
+                  <input
+                    type="text"
+                    required
+                    value={editOwnerName}
+                    onChange={e => setEditOwnerName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">E-mail de Login</label>
+                  <input
+                    type="email"
+                    required
+                    value={editOwnerEmail}
+                    onChange={e => setEditOwnerEmail(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp / Telefone</label>
+                  <input
+                    type="text"
+                    value={editOwnerPhone}
+                    onChange={e => setEditOwnerPhone(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Cidade</label>
+                  <input
+                    type="text"
+                    value={editCity}
+                    onChange={e => setEditCity(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">UF</label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={editState}
+                    onChange={e => setEditState(e.target.value.toUpperCase())}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs uppercase focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Plano Contratado</label>
+                  <select
+                    value={editPlanId}
+                    onChange={e => {
+                      const nextId = e.target.value;
+                      setEditPlanId(nextId);
+                      const found = saasConfig.plans.find(p => p.id === nextId);
+                      if (found) {
+                        setEditPlanName(found.name);
+                        setEditPlanAmount(String(found.price));
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold focus:border-[#0066FF] focus:outline-hidden"
+                  >
+                    {saasConfig.plans.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({formatBRL(p.price)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Valor Registrado (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editPlanAmount}
+                    onChange={e => setEditPlanAmount(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold tabular-nums focus:border-[#0066FF] focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Forma de Pagamento</label>
+                  <select
+                    value={editPaymentMethod}
+                    onChange={e => setEditPaymentMethod(e.target.value as PaymentMethod)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold focus:border-[#0066FF] focus:outline-hidden"
+                  >
+                    <option value="Pix">Pix</option>
+                    <option value="Cartão de Crédito">Cartão de Crédito</option>
+                    <option value="Boleto">Boleto</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Status da Assinatura</label>
+                  <select
+                    value={editStatus}
+                    onChange={e => setEditStatus(e.target.value as SubscriptionStatus)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold focus:border-[#0066FF] focus:outline-hidden"
+                  >
+                    <option value="active">Ativa (Acesso Liberado)</option>
+                    <option value="pending_payment">Aguardando Pagamento</option>
+                    <option value="suspended">Suspensa (Bloqueada)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Vencimento / Liberação de Acesso
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[7, 15, 30, 90].map(d => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          const baseIso = editExpiryDate ? fromDateInputValue(editExpiryDate) : undefined;
+                          const nextIso = addDaysToExpiry(baseIso, d);
+                          setEditExpiryDate(toDateInputValue(nextIso));
+                          setEditStatus('active');
+                          setEditIsCourtesy(true);
+                        }}
+                        className="rounded-lg bg-orange-50 border border-orange-200 px-2 py-1 text-[11px] font-bold text-orange-700 hover:bg-[#FF6B00] hover:text-white transition-colors"
+                      >
+                        +{d}d
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setEditExpiryDate('')}
+                      className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-200"
+                    >
+                      Sem vencimento
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="date"
+                  value={editExpiryDate}
+                  onChange={e => setEditExpiryDate(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold focus:border-[#0066FF] focus:outline-hidden"
+                />
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={editIsCourtesy}
+                    onChange={e => setEditIsCourtesy(e.target.checked)}
+                    className="h-4 w-4 rounded accent-[#FF6B00]"
+                  />
+                  <span>Marcar como liberação cortesia (liberado sem pagamento confirmado)</span>
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Observações Internas (visíveis apenas para você no Raon Admin)
+                </label>
+                <textarea
+                  rows={2}
+                  value={editAdminNotes}
+                  onChange={e => setEditAdminNotes(e.target.value)}
+                  placeholder="Ex: Combinado pagar na sexta-feira, liberado +7 dias de cortesia..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#0066FF] focus:outline-hidden"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingAgency(null)}
+                  className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0066FF] to-[#0099FF] px-5 py-2 text-xs font-extrabold text-white shadow-sm hover:from-[#0052CC] hover:to-[#0088EE]"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>Salvar Alterações</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: LIBERAR DIAS EXTRAS PERSONALIZADOS */}
+      {graceModalAgency && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071936]/70 backdrop-blur-xs p-4">
+          <form
+            onSubmit={handleConfirmCustomGrace}
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Liberar Dias Extras (Cortesia)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Ativa o cliente <strong>{graceModalAgency.agencyName || graceModalAgency.ownerName}</strong> mesmo sem pagamento confirmado.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGraceModalAgency(null)}
+                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Quantos dias deseja liberar?
+              </label>
+              <input
+                type="number"
+                required
+                min={1}
+                max={3650}
+                value={customGraceDays}
+                onChange={e => setCustomGraceDays(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-bold tabular-nums focus:border-[#FF6B00] focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Motivo / Observação (opcional)
+              </label>
+              <input
+                type="text"
+                value={customGraceNote}
+                onChange={e => setCustomGraceNote(e.target.value)}
+                placeholder="Ex: Prometeu pagar dia 20"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#FF6B00] focus:outline-hidden"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setGraceModalAgency(null)}
+                className="min-h-[40px] rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#FF6B00] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#E55A00]"
+              >
+                <CalendarPlus className="h-4 w-4" />
+                <span>Liberar Agora</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRMAR EXCLUSÃO DE CLIENTE SAAS */}
+      {deletingAgency && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071936]/70 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl border border-rose-200 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Excluir Cliente SaaS?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Tem certeza que deseja excluir permanentemente a conta{' '}
+                  <strong>{deletingAgency.agencyName || deletingAgency.ownerName}</strong> ({deletingAgency.ownerEmail})?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingAgency(null)}
+                className="min-h-[40px] rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = deleteAgencyAccount(deletingAgency.id);
+                  showToast(res.success ? 'success' : 'error', res.message);
+                  setDeletingAgency(null);
+                }}
+                className="min-h-[40px] rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700"
+              >
+                Sim, Excluir Cliente
+              </button>
             </div>
           </div>
         </div>
