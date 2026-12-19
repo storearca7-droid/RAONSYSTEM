@@ -442,6 +442,24 @@ export interface PlanCapabilities {
   allowPublicAccess: boolean;
 }
 
+export interface MercadoPagoSyncedPayment {
+  id: string;
+  status: string;
+  statusDetail: string;
+  transactionAmount: number;
+  paymentMethodId: string;
+  paymentTypeId: string;
+  paymentMethod: PaymentMethod;
+  payerEmail: string;
+  payerName: string;
+  description: string;
+  externalReference: string;
+  planId: string;
+  planName: string;
+  dateCreated: string;
+  dateApproved?: string;
+}
+
 export interface AgencyWorkspaceData {
   trips: Trip[];
   travelers: Traveler[];

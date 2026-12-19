@@ -1,0 +1,46 @@
+{
+  "agencies": [
+    {
+      "id": "ag_mp_194602650677",
+      "ownerName": "xxxxxxxxxxx",
+      "ownerEmail": "xxxxxxxxxxx",
+      "ownerPhone": "",
+      "agencyName": "",
+      "documentType": "CNPJ",
+      "documentNumber": "",
+      "contactEmail": "xxxxxxxxxxx",
+      "contactPhone": "",
+      "city": "",
+      "state": "",
+      "hasCompletedOnboarding": false,
+      "subscriptionStatus": "active",
+      "planId": "mensal_sem_implantacao",
+      "planName": "Plano Mensal (Sem Implantação)",
+      "planAmount": 2,
+      "paymentMethod": "Pix",
+      "mercadoPagoPaymentId": "194602650677",
+      "paidAt": "2026-12-16T19:38:22.000-04:00",
+      "createdAt": "2026-12-16T19:37:01.000-04:00"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "notif_mp_194602650677",
+      "type": "purchase_approved",
+      "title": "Pagamento Aprovado (MP #194602650677) — Plano Mensal (Sem Implantação)",
+      "message": "xxxxxxxxxxx (xxxxxxxxxxx) — Plano Mensal (Sem Implantação) via Pix (2.00). Sincronizado do Mercado Pago.",
+      "agencyId": "ag_mp_194602650677",
+      "ownerName": "xxxxxxxxxxx",
+      "ownerEmail": "xxxxxxxxxxx",
+      "ownerPhone": "",
+      "planId": "mensal_sem_implantacao",
+      "planName": "Plano Mensal (Sem Implantação)",
+      "planAmount": 2,
+      "paymentMethod": "Pix",
+      "subscriptionStatus": "active",
+      "mercadoPagoPaymentId": "194602650677",
+      "createdAt": "2026-12-16T19:38:22.000-04:00",
+      "read": false
+    }
+  ]
+}

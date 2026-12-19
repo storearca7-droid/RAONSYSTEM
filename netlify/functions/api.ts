@@ -368,9 +368,13 @@ export default async function handler(req: Request): Promise<Response> {
 
   const method = req.method.toUpperCase();
 
-  // 1. Mercado Pago Status
+  // 1. Mercado Pago & Email Status
   if (method === 'GET' && pathname === '/api/saas/mercadopago/status') {
-    return jsonResponse({ configured: Boolean(getMercadoPagoToken()), runtime: 'netlify' });
+    return jsonResponse({
+      configured: Boolean(getMercadoPagoToken()),
+      emailConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
+      runtime: 'netlify',
+    });
   }
 
   // 2. Admin Auth Status & Login
@@ -740,6 +744,337 @@ export default async function handler(req: Request): Promise<Response> {
     } catch (err) {
       return jsonResponse(
         { message: formatSafeNetworkError(err, 'Erro ao gerar checkout Mercado Pago.') },
+        502
+      );
+    }
+  }
+
+  // 6B. Sync real Raon SaaS payments directly from Mercado Pago API
+  if (method === 'GET' && pathname === '/api/saas/mercadopago/sync-payments') {
+    const token = getMercadoPagoToken();
+    if (!token) {
+      return jsonResponse(
+        {
+          error: 'MERCADO_PAGO_NOT_CONFIGURED',
+          message: 'A variável MERCADO_PAGO_ACCESS_TOKEN ainda não está configurada no Netlify.',
+          payments: [],
+        },
+        503
+      );
+    }
+
+    const planLabels: Record<string, string> = {
+      mensal_sem_implantacao: 'Plano Mensal (Sem Implantação)',
+      mensal_com_implantacao: 'Plano Mensal + Implantação Completa',
+      vitalicio_personalizado: 'Aplicativo Próprio Completo e Personalizado (Vitalício)',
+    };
+
+    try {
+      const searchUrl =
+        'https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&limit=50';
+      const mpResponse = await mpHttpsRequest(searchUrl, 'GET', token);
+      const data = mpResponse.data || {};
+      if (!mpResponse.ok) {
+        return jsonResponse(
+          {
+            message: extractMercadoPagoErrorMessage(
+              mpResponse.status,
+              data,
+              'Não foi possível sincronizar pagamentos do Mercado Pago.'
+            ),
+            payments: [],
+          },
+          mpResponse.status >= 400 && mpResponse.status < 500 ? mpResponse.status : 502
+        );
+      }
+
+      const rawResults: any[] = Array.isArray(data?.results) ? data.results : [];
+      const db = readSaasDb();
+      let dbChanged = false;
+      const syncedPayments: any[] = [];
+
+      for (const p of rawResults) {
+        const extRef = typeof p?.external_reference === 'string' ? p.external_reference : '';
+        const desc = typeof p?.description === 'string' ? p.description : '';
+        const isRaonPayment =
+          extRef.startsWith('raon_saas_') ||
+          desc.toLowerCase().includes('raon system') ||
+          desc.toLowerCase().includes('raon saas');
+        if (!isRaonPayment) continue;
+
+        const mpId = String(p.id || '');
+        const status = String(p.status || 'pending');
+        const amount = Number(p.transaction_amount || 0);
+        const paymentMethodId = String(p.payment_method_id || '');
+        const paymentTypeId = String(p.payment_type_id || '');
+        const pmLower = paymentMethodId.toLowerCase();
+        const ptLower = paymentTypeId.toLowerCase();
+        const paymentMethodLabel =
+          pmLower === 'pix' || ptLower === 'bank_transfer'
+            ? 'Pix'
+            : ptLower === 'ticket' || pmLower.includes('bol') || pmLower.includes('pec')
+            ? 'Boleto'
+            : 'Cartão de Crédito';
+
+        const descLower = desc.toLowerCase();
+        const planId =
+          extRef.includes('vitalicio_personalizado') ||
+          descLower.includes('personalizado') ||
+          descLower.includes('vitalício')
+            ? 'vitalicio_personalizado'
+            : extRef.includes('mensal_sem_implantacao') || descLower.includes('sem implantação')
+            ? 'mensal_sem_implantacao'
+            : extRef.includes('mensal_com_implantacao') || descLower.includes('implantação')
+            ? 'mensal_com_implantacao'
+            : 'mensal_com_implantacao';
+        const planName = planLabels[planId] || desc || 'Assinatura Raon System';
+
+        const payerEmail = sanitizeText(p?.payer?.email || '', 160).toLowerCase();
+        const payerFirst = sanitizeText(p?.payer?.first_name || '', 80);
+        const payerLast = sanitizeText(p?.payer?.last_name || '', 80);
+        const payerName = `${payerFirst} ${payerLast}`.trim() || payerEmail || 'Cliente SaaS';
+        const dateCreated =
+          typeof p?.date_created === 'string' ? p.date_created : new Date().toISOString();
+        const dateApproved = typeof p?.date_approved === 'string' ? p.date_approved : '';
+
+        syncedPayments.push({
+          id: mpId,
+          status,
+          statusDetail: String(p.status_detail || ''),
+          transactionAmount: amount,
+          paymentMethodId,
+          paymentTypeId,
+          paymentMethod: paymentMethodLabel,
+          payerEmail,
+          payerName,
+          description: desc,
+          externalReference: extRef,
+          planId,
+          planName,
+          dateCreated,
+          dateApproved,
+        });
+
+        if (status === 'approved' || status === 'pending' || status === 'in_process') {
+          const mappedSubStatus: 'active' | 'pending_payment' =
+            status === 'approved' ? 'active' : 'pending_payment';
+          const existingIdx = db.agencies.findIndex(
+            a =>
+              a.mercadoPagoPaymentId === mpId ||
+              (payerEmail && a.ownerEmail === payerEmail && a.planId === planId)
+          );
+          if (existingIdx >= 0) {
+            const prev = db.agencies[existingIdx];
+            if (status === 'approved' && prev.subscriptionStatus !== 'active') {
+              db.agencies[existingIdx] = {
+                ...prev,
+                subscriptionStatus: 'active',
+                mercadoPagoPaymentId: mpId,
+                paymentMethod: paymentMethodLabel,
+                planAmount: amount > 0 ? amount : prev.planAmount,
+                paidAt: dateApproved || dateCreated,
+              };
+              dbChanged = true;
+            } else if (!prev.mercadoPagoPaymentId && mpId) {
+              db.agencies[existingIdx] = { ...prev, mercadoPagoPaymentId: mpId };
+              dbChanged = true;
+            }
+          } else {
+            const newAgencyId = `ag_mp_${mpId}`;
+            const newAgency: ServerSaaSAgency = {
+              id: newAgencyId,
+              ownerName: payerName,
+              ownerEmail: payerEmail || `cliente_${mpId}@mercadopago.com`,
+              ownerPhone: '',
+              agencyName: '',
+              documentType: 'CNPJ',
+              documentNumber: '',
+              contactEmail: payerEmail,
+              contactPhone: '',
+              city: '',
+              state: '',
+              hasCompletedOnboarding: false,
+              subscriptionStatus: mappedSubStatus,
+              planId,
+              planName,
+              planAmount: amount,
+              paymentMethod: paymentMethodLabel,
+              mercadoPagoPaymentId: mpId,
+              paidAt: mappedSubStatus === 'active' ? dateApproved || dateCreated : undefined,
+              createdAt: dateCreated,
+            };
+            db.agencies.unshift(newAgency);
+            db.notifications.unshift({
+              id: `notif_mp_${mpId}`,
+              type: mappedSubStatus === 'active' ? 'purchase_approved' : 'boleto_pending',
+              title:
+                mappedSubStatus === 'active'
+                  ? `Pagamento Aprovado (MP #${mpId}) — ${planName}`
+                  : `Pagamento Pendente (MP #${mpId}) — ${planName}`,
+              message: `${payerName}${payerEmail ? ` (${payerEmail})` : ''} — ${planName} via ${paymentMethodLabel} (${amount.toFixed(2)}). Sincronizado do Mercado Pago.`,
+              agencyId: newAgencyId,
+              ownerName: payerName,
+              ownerEmail: newAgency.ownerEmail,
+              ownerPhone: '',
+              planId,
+              planName,
+              planAmount: amount,
+              paymentMethod: paymentMethodLabel,
+              subscriptionStatus: mappedSubStatus,
+              mercadoPagoPaymentId: mpId,
+              createdAt: dateApproved || dateCreated,
+              read: false,
+            });
+            dbChanged = true;
+          }
+        }
+      }
+
+      if (dbChanged) {
+        writeSaasDb(db);
+      }
+
+      return jsonResponse({
+        ok: true,
+        syncedCount: syncedPayments.length,
+        payments: syncedPayments,
+        agencies: db.agencies,
+        notifications: db.notifications.slice(0, 100),
+      });
+    } catch (err) {
+      return jsonResponse(
+        {
+          message: formatSafeNetworkError(err, 'Erro ao sincronizar pagamentos com o Mercado Pago.'),
+          payments: [],
+        },
+        502
+      );
+    }
+  }
+
+  // 6C. Automatic welcome email for Lifetime Personalized App plan purchases via Resend API
+  if (method === 'POST' && pathname === '/api/saas/send-lifetime-welcome-email') {
+    const body: any = await req.json().catch(() => ({}));
+    const toEmail = sanitizeText(body?.email, 160).toLowerCase();
+    const ownerName = sanitizeText(body?.name, 120) || 'Cliente';
+    const paymentId = sanitizeText(body?.paymentId, 40);
+    const supportWhatsapp = sanitizeText(body?.whatsapp, 32).replace(/\D/g, '') || '5575988644742';
+
+    if (!toEmail || !isValidEmail(toEmail)) {
+      return jsonResponse({ sent: false, message: 'E-mail inválido para envio.' }, 400);
+    }
+
+    const resendApiKey = process.env.RESEND_API_KEY?.trim();
+    if (!resendApiKey) {
+      return jsonResponse({
+        sent: false,
+        configured: false,
+        message:
+          'E-mail automático aguardando configuração de RESEND_API_KEY nas variáveis de ambiente do Netlify.',
+      });
+    }
+
+    const db = readSaasDb();
+    const dedupeKey = `welcome_email_sent_${paymentId || toEmail}`;
+    if (db.notifications.some(n => n.id === dedupeKey)) {
+      return jsonResponse({ sent: true, alreadySent: true, configured: true });
+    }
+
+    const fromEmail = process.env.EMAIL_FROM?.trim() || 'Raon System <onboarding@resend.dev>';
+    const waHref = `https://wa.me/${supportWhatsapp}?text=${encodeURIComponent(
+      `Olá equipe Raon System! Acabei de adquirir o Aplicativo Próprio Completo e Personalizado (Vitalício). Meu nome: ${ownerName} (${toEmail})${paymentId ? ` - Pagamento #${paymentId}` : ''}.`
+    )}`;
+    const esc = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #0f172a; background: #f4f8ff; padding: 24px; border-radius: 16px;">
+        <div style="background: linear-gradient(135deg, #071936, #0042a6); padding: 28px 24px; border-radius: 14px; color: #ffffff; text-align: center;">
+          <h1 style="margin: 0; font-size: 24px;">Obrigado pela sua compra!</h1>
+          <p style="margin: 10px 0 0; font-size: 14px; color: #dbeafe;">Aplicativo Próprio Completo e Personalizado · Vitalício</p>
+        </div>
+        <div style="background: #ffffff; padding: 24px; border-radius: 14px; margin-top: 16px; border: 1px solid #dbeafe;">
+          <p style="font-size: 15px; line-height: 1.6;">Olá, <strong>${esc(ownerName)}</strong>!</p>
+          <p style="font-size: 14px; line-height: 1.6;">
+            Seu pagamento foi <strong>aprovado com sucesso</strong>${paymentId ? ` (ID Mercado Pago: <strong>#${esc(paymentId)}</strong>)` : ''}!
+            É uma alegria enorme ter você com a <strong>Raon System</strong>.
+          </p>
+          <p style="font-size: 14px; line-height: 1.6;">
+            A nossa equipe já está pronta para <strong>produzir o seu aplicativo personalizado, exclusivo e com a máxima qualidade</strong>, com a logomarca e as cores da sua agência, sem mensalidades e com manutenção vitalícia inclusa.
+          </p>
+          <div style="text-align: center; margin: 26px 0;">
+            <a href="${waHref}" style="display: inline-block; background: #16a34a; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; padding: 14px 26px; border-radius: 12px;">
+              Falar no WhatsApp para Iniciar Meu App
+            </a>
+          </div>
+          <p style="font-size: 12px; color: #64748b; text-align: center; margin-bottom: 0;">
+            Se preferir, responda este e-mail com a logomarca e as cores da sua agência.
+          </p>
+        </div>
+      </div>
+    `;
+
+    try {
+      const emailRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [toEmail],
+          subject: 'Pagamento aprovado! Vamos produzir seu App Personalizado Raon System',
+          html,
+          text: `Olá ${ownerName}! Seu pagamento foi aprovado com sucesso. Obrigado por adquirir o Aplicativo Próprio Completo e Personalizado (Vitalício) da Raon System! Nossa equipe irá produzir um app personalizado, exclusivo e de qualidade para sua agência. Entre em contato no WhatsApp para enviarmos o briefing e sua logomarca: ${waHref}`,
+        }),
+      });
+
+      if (!emailRes.ok) {
+        const errText = await emailRes.text().catch(() => '');
+        return jsonResponse(
+          {
+            sent: false,
+            configured: true,
+            message: `Não foi possível enviar o e-mail automático (${emailRes.status}). ${errText.slice(0, 120)}`,
+          },
+          502
+        );
+      }
+
+      db.notifications.unshift({
+        id: dedupeKey,
+        type: 'admin_manual_grant',
+        title: `E-mail de boas-vindas enviado — ${ownerName}`,
+        message: `E-mail automático do plano Vitalício enviado para ${toEmail}.`,
+        agencyId: paymentId ? `ag_mp_${paymentId}` : 'lifetime_email',
+        ownerName,
+        ownerEmail: toEmail,
+        ownerPhone: '',
+        planId: 'vitalicio_personalizado',
+        planName: 'Aplicativo Próprio Completo e Personalizado (Vitalício)',
+        planAmount: 4700,
+        paymentMethod: 'Pix',
+        subscriptionStatus: 'active',
+        mercadoPagoPaymentId: paymentId || undefined,
+        createdAt: new Date().toISOString(),
+        read: true,
+      });
+      writeSaasDb(db);
+
+      return jsonResponse({ sent: true, configured: true });
+    } catch (err) {
+      return jsonResponse(
+        {
+          sent: false,
+          configured: true,
+          message: formatSafeNetworkError(err, 'Erro ao enviar e-mail automático.'),
+        },
         502
       );
     }

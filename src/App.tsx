@@ -83,6 +83,11 @@ const AppContent: React.FC = () => {
     return <AgencyOnboardingView />;
   }
 
+  // Dedicated standalone administrative console for Raon master admin (zero agency workspace tools)
+  if (isRaonAdmin) {
+    return <RaonAdminView />;
+  }
+
   const handleOpenNewTrip = () => {
     setEditingTrip(null);
     setIsNewTripModalOpen(true);

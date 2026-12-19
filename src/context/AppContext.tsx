@@ -26,20 +26,11 @@ import {
   SubscriptionStatus,
   SaaSNotification,
   PlanCapabilities,
+  MercadoPagoSyncedPayment,
 } from '../types';
 import {
-  INITIAL_SETTINGS,
   INITIAL_USER,
-  INITIAL_PARTNERS,
-  INITIAL_TRIPS,
-  INITIAL_TRAVELERS,
-  INITIAL_REGISTRATIONS,
-  INITIAL_PAYMENTS,
-  INITIAL_EXPENSES,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_PRODUCTS,
   INITIAL_SAAS_CONFIG,
-  INITIAL_DEMO_AGENCY,
 } from '../lib/initialData';
 import {
   generateId,
@@ -113,6 +104,11 @@ interface AppContextType {
   planCapabilities: PlanCapabilities;
   saasNotifications: SaaSNotification[];
   unreadNotificationsCount: number;
+  mpSyncedPayments: MercadoPagoSyncedPayment[];
+  isSyncingMpPayments: boolean;
+  mpSyncError: string | null;
+  lastMpSyncAt: string | null;
+  syncMercadoPagoPayments: () => Promise<{ ok: boolean; syncedCount: number; message?: string }>;
   refreshSaasAdminFeed: () => Promise<void>;
   markSaasNotificationsRead: (notifId?: string) => Promise<void>;
   saasConfig: SaaSPlatformConfig;
@@ -358,83 +354,24 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-const LOCAL_STORAGE_KEY = 'dinho_tour_app_state_v1';
 const SAAS_AGENCIES_KEY = 'raon_saas_agencies_v1';
 const SAAS_WORKSPACES_KEY = 'raon_saas_workspaces_v1';
 const SAAS_CONFIG_KEY = 'raon_saas_config_v1';
 const SAAS_SESSION_KEY = 'raon_saas_session_v2';
 const RAON_ADMIN_PWD_KEY = 'raon_admin_pwd_hash_v1';
+const DELETED_AGENCIES_KEY = 'raon_deleted_agency_ids_v1';
+const MP_SYNCED_PAYMENTS_KEY = 'raon_mp_synced_payments_v1';
+const DEMO_AGENCY_ID = 'agency_raon_demo';
 
-const createDemoWorkspace = (): AgencyWorkspaceData => {
+const loadDeletedAgencyIds = (): string[] => {
   try {
-    const legacyTrips = localStorage.getItem(LOCAL_STORAGE_KEY + '_trips');
-    const legacyTravelers = localStorage.getItem(LOCAL_STORAGE_KEY + '_travelers');
-    const legacyRegs = localStorage.getItem(LOCAL_STORAGE_KEY + '_registrations');
-    const legacyPayments = localStorage.getItem(LOCAL_STORAGE_KEY + '_payments');
-    const legacyExpenses = localStorage.getItem(LOCAL_STORAGE_KEY + '_expenses');
-    const legacyPartners = localStorage.getItem(LOCAL_STORAGE_KEY + '_partners');
-    const legacyProducts = localStorage.getItem(LOCAL_STORAGE_KEY + '_products');
-    const legacyAudit = localStorage.getItem(LOCAL_STORAGE_KEY + '_audit');
-    const legacyCoords = localStorage.getItem(LOCAL_STORAGE_KEY + '_coordinators');
-    const legacySettings = localStorage.getItem(LOCAL_STORAGE_KEY + '_settings');
-
-    const parsedTrips: Trip[] = legacyTrips ? JSON.parse(legacyTrips) : INITIAL_TRIPS;
-    const normalizedTrips = (Array.isArray(parsedTrips) && parsedTrips.length > 0 ? parsedTrips : INITIAL_TRIPS).map(t => {
-      if (t.imageUrl?.includes('/src/assets/images/trip_beach_maragogi')) {
-        return { ...t, imageUrl: '/images/trips/maragogi.jpg' };
-      }
-      if (t.imageUrl?.includes('/src/assets/images/trip_cultural_colonial')) {
-        return { ...t, imageUrl: '/images/trips/colonial.jpg' };
-      }
-      if (t.imageUrl?.includes('/src/assets/images/trip_adventure_waterfall')) {
-        return { ...t, imageUrl: '/images/trips/aventura.jpg' };
-      }
-      return t;
-    });
-
-    const parsedProducts: Product[] = legacyProducts ? JSON.parse(legacyProducts) : INITIAL_PRODUCTS;
-    const normalizedProducts = (Array.isArray(parsedProducts) && parsedProducts.length > 0 ? parsedProducts : INITIAL_PRODUCTS).map(p => {
-      const initialMatch = INITIAL_PRODUCTS.find(ip => ip.id === p.id);
-      if (p.imageUrl?.includes('unsplash.com') || !p.imageUrl || p.imageUrl.includes('404')) {
-        return { ...p, imageUrl: initialMatch?.imageUrl || '/images/products/bone.jpg' };
-      }
-      return p;
-    });
-
-    const parsedSettings: AgencySettings = legacySettings ? JSON.parse(legacySettings) : INITIAL_SETTINGS;
-    if (parsedSettings.agencyName?.includes('DINHO TOUR')) {
-      parsedSettings.agencyName = 'Raon System — Gestão de Viagens';
+    const saved = localStorage.getItem(DELETED_AGENCIES_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed.filter(id => typeof id === 'string');
     }
-    if (parsedSettings.logoUrl?.includes('/src/assets/images')) {
-      parsedSettings.logoUrl = '/images/logo.jpg';
-    }
-
-    return {
-      trips: normalizedTrips,
-      travelers: legacyTravelers ? JSON.parse(legacyTravelers) : INITIAL_TRAVELERS,
-      registrations: legacyRegs ? JSON.parse(legacyRegs) : INITIAL_REGISTRATIONS,
-      payments: legacyPayments ? JSON.parse(legacyPayments) : INITIAL_PAYMENTS,
-      expenses: legacyExpenses ? JSON.parse(legacyExpenses) : INITIAL_EXPENSES,
-      partners: legacyPartners ? JSON.parse(legacyPartners) : INITIAL_PARTNERS,
-      products: normalizedProducts,
-      coordinators: legacyCoords ? JSON.parse(legacyCoords) : [],
-      auditLogs: legacyAudit ? JSON.parse(legacyAudit) : INITIAL_AUDIT_LOGS,
-      settings: parsedSettings,
-    };
-  } catch {
-    return {
-      trips: INITIAL_TRIPS,
-      travelers: INITIAL_TRAVELERS,
-      registrations: INITIAL_REGISTRATIONS,
-      payments: INITIAL_PAYMENTS,
-      expenses: INITIAL_EXPENSES,
-      partners: INITIAL_PARTNERS,
-      products: INITIAL_PRODUCTS,
-      coordinators: [],
-      auditLogs: INITIAL_AUDIT_LOGS,
-      settings: INITIAL_SETTINGS,
-    };
-  }
+  } catch {}
+  return [];
 };
 
 const createEmptyWorkspace = (agency?: Partial<AgencyAccount>): AgencyWorkspaceData => ({
@@ -578,10 +515,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return INITIAL_SAAS_CONFIG;
   });
 
-  // SaaS Notifications (stored locally + synced with server /api/saas/admin-feed)
+  // SaaS Notifications (stored locally + synced with server /api/saas/admin-feed & Mercado Pago)
   const [saasNotifications, setSaasNotifications] = useState<SaaSNotification[]>(() => {
     try {
       const saved = localStorage.getItem('raon_saas_notifications_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((n: SaaSNotification) => n.agencyId !== DEMO_AGENCY_ID);
+        }
+      }
+    } catch {}
+    return [];
+  });
+
+  // Track deleted agency IDs so cold-start syncs / polls don't resurrect them
+  const [deletedAgencyIds, setDeletedAgencyIds] = useState<string[]>(() => loadDeletedAgencyIds());
+  const deletedAgencyIdsRef = React.useRef<string[]>(deletedAgencyIds);
+  useEffect(() => {
+    deletedAgencyIdsRef.current = deletedAgencyIds;
+    try {
+      localStorage.setItem(DELETED_AGENCIES_KEY, JSON.stringify(deletedAgencyIds));
+    } catch {}
+  }, [deletedAgencyIds]);
+
+  // Real Mercado Pago synced payments for Raon Admin Financeiro SaaS
+  const [mpSyncedPayments, setMpSyncedPayments] = useState<MercadoPagoSyncedPayment[]>(() => {
+    try {
+      const saved = localStorage.getItem(MP_SYNCED_PAYMENTS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
@@ -589,51 +550,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
     return [];
   });
+  const [isSyncingMpPayments, setIsSyncingMpPayments] = useState(false);
+  const [mpSyncError, setMpSyncError] = useState<string | null>(null);
+  const [lastMpSyncAt, setLastMpSyncAt] = useState<string | null>(null);
 
-  // Registered Agencies
+  // Registered Real Agencies (ZERO demo / simulation agencies!)
   const [agencies, setAgencies] = useState<AgencyAccount[]>(() => {
     try {
+      const deletedSet = new Set(loadDeletedAgencyIds());
       const saved = localStorage.getItem(SAAS_AGENCIES_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return [INITIAL_DEMO_AGENCY];
-  });
-
-  // Multi-Tenant Workspaces keyed by Agency ID
-  const [workspacesByAgencyId, setWorkspacesByAgencyId] = useState<Record<string, AgencyWorkspaceData>>(() => {
-    try {
-      const saved = localStorage.getItem(SAAS_WORKSPACES_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-          return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (a: AgencyAccount) =>
+              a &&
+              !a.isDemo &&
+              a.id !== DEMO_AGENCY_ID &&
+              !deletedSet.has(a.id)
+          );
         }
       }
     } catch {}
-    return {
-      [INITIAL_DEMO_AGENCY.id]: createDemoWorkspace(),
-    };
+    return [];
   });
 
-  // Which agency Raon Admin is currently viewing
+  // Multi-Tenant Workspaces keyed by Agency ID (demo workspace purged on load)
+  const [workspacesByAgencyId, setWorkspacesByAgencyId] = useState<Record<string, AgencyWorkspaceData>>(() => {
+    try {
+      const deletedSet = new Set(loadDeletedAgencyIds());
+      const saved = localStorage.getItem(SAAS_WORKSPACES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          const cleaned: Record<string, AgencyWorkspaceData> = {};
+          Object.keys(parsed).forEach(key => {
+            if (key !== DEMO_AGENCY_ID && !deletedSet.has(key)) {
+              cleaned[key] = parsed[key];
+            }
+          });
+          return cleaned;
+        }
+      }
+    } catch {}
+    return {};
+  });
+
+  // Which agency Raon Admin is currently referencing (if any)
   const [viewingAgencyId, setViewingAgencyId] = useState<string>(() => {
-    return agencies[0]?.id || INITIAL_DEMO_AGENCY.id;
+    return agencies[0]?.id || '';
   });
-
-  // Sync demo agency password hash lazily if empty
-  useEffect(() => {
-    const demo = agencies.find(a => a.id === INITIAL_DEMO_AGENCY.id);
-    if (demo && !demo.passwordHash) {
-      hashSecret('admin').then(h => {
-        setAgencies(prev =>
-          prev.map(a => (a.id === INITIAL_DEMO_AGENCY.id && !a.passwordHash ? { ...a, passwordHash: h } : a))
-        );
-      });
-    }
-  }, []);
 
   // Persist SaaS states
   useEffect(() => {
@@ -660,25 +626,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) { console.error(e); }
   }, [saasNotifications]);
 
-  // Sync live SaaS accounts & purchase notifications from server for Raon Admin
-  const refreshSaasAdminFeed = async () => {
+  useEffect(() => {
     try {
-      const res = await fetch('/api/saas/admin-feed');
-      if (!res.ok) return;
-      const data = await res.json().catch(() => null);
-      if (!data) return;
+      localStorage.setItem(MP_SYNCED_PAYMENTS_KEY, JSON.stringify(mpSyncedPayments));
+    } catch (e) { console.error(e); }
+  }, [mpSyncedPayments]);
 
-      if (Array.isArray(data.agencies) && data.agencies.length > 0) {
-        const serverAgencies = data.agencies as AgencyAccount[];
+  const mergeServerSaasData = (
+    serverAgenciesRaw?: AgencyAccount[],
+    serverNotificationsRaw?: SaaSNotification[]
+  ) => {
+    const deletedSet = new Set(deletedAgencyIdsRef.current);
+
+    if (Array.isArray(serverAgenciesRaw)) {
+      const serverAgencies = serverAgenciesRaw.filter(
+        sa => sa && !sa.isDemo && sa.id !== DEMO_AGENCY_ID && !deletedSet.has(sa.id)
+      );
+      if (serverAgencies.length > 0) {
         setAgencies(prev => {
           const byId = new Map<string, AgencyAccount>();
-          prev.forEach(a => byId.set(a.id, a));
+          prev.forEach(a => {
+            if (!a.isDemo && a.id !== DEMO_AGENCY_ID && !deletedSet.has(a.id)) {
+              byId.set(a.id, a);
+            }
+          });
           serverAgencies.forEach(sa => {
-            const local = byId.get(sa.id);
+            // Avoid creating duplicate card when a Mercado Pago stub matches an existing real agency email + MP ID
+            const localById = byId.get(sa.id);
+            const localByMpOrEmail =
+              !localById &&
+              Array.from(byId.values()).find(
+                existing =>
+                  (sa.mercadoPagoPaymentId &&
+                    existing.mercadoPagoPaymentId === sa.mercadoPagoPaymentId) ||
+                  (sa.id.startsWith('ag_mp_') &&
+                    sa.ownerEmail &&
+                    existing.ownerEmail.toLowerCase() === sa.ownerEmail.toLowerCase() &&
+                    existing.planId === sa.planId)
+              );
+
+            if (localByMpOrEmail) {
+              byId.set(localByMpOrEmail.id, {
+                ...localByMpOrEmail,
+                subscriptionStatus:
+                  sa.subscriptionStatus === 'active'
+                    ? 'active'
+                    : localByMpOrEmail.subscriptionStatus,
+                mercadoPagoPaymentId:
+                  localByMpOrEmail.mercadoPagoPaymentId || sa.mercadoPagoPaymentId,
+                paidAt: localByMpOrEmail.paidAt || sa.paidAt,
+                planAmount:
+                  sa.planAmount > 0 ? sa.planAmount : localByMpOrEmail.planAmount,
+              });
+              return;
+            }
+
             byId.set(sa.id, {
-              ...(local || {}),
+              ...(localById || {}),
               ...sa,
-              passwordHash: local?.passwordHash || '',
+              passwordHash: localById?.passwordHash || '',
             });
           });
           return Array.from(byId.values()).sort(
@@ -698,31 +704,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return changed ? next : prev;
         });
       }
+    }
 
-      if (Array.isArray(data.notifications)) {
-        setSaasNotifications(prev => {
-          const serverMap = new Map<string, SaaSNotification>();
-          (data.notifications as SaaSNotification[]).forEach(n => serverMap.set(n.id, n));
-          prev.forEach(ln => {
-            if (!serverMap.has(ln.id)) serverMap.set(ln.id, ln);
-          });
-          return Array.from(serverMap.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
+    if (Array.isArray(serverNotificationsRaw)) {
+      const serverNotifs = serverNotificationsRaw.filter(
+        n => n && n.agencyId !== DEMO_AGENCY_ID && !deletedSet.has(n.agencyId)
+      );
+      setSaasNotifications(prev => {
+        const serverMap = new Map<string, SaaSNotification>();
+        serverNotifs.forEach(n => serverMap.set(n.id, n));
+        prev.forEach(ln => {
+          if (ln.agencyId !== DEMO_AGENCY_ID && !deletedSet.has(ln.agencyId) && !serverMap.has(ln.id)) {
+            serverMap.set(ln.id, ln);
+          }
         });
-      }
+        return Array.from(serverMap.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      });
+    }
+  };
+
+  // Sync live SaaS accounts & purchase notifications from server for Raon Admin
+  const refreshSaasAdminFeed = async () => {
+    try {
+      const res = await fetch('/api/saas/admin-feed');
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data) return;
+      mergeServerSaasData(data.agencies, data.notifications);
     } catch {
       // ignore transient network errors
+    }
+  };
+
+  // Reconcile real payments directly from Mercado Pago API (recovers missing Pix/Card payments across cold starts & devices)
+  const syncMercadoPagoPayments = async (): Promise<{
+    ok: boolean;
+    syncedCount: number;
+    message?: string;
+  }> => {
+    setIsSyncingMpPayments(true);
+    setMpSyncError(null);
+    try {
+      const res = await fetch('/api/saas/mercadopago/sync-payments');
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        const msg = 'Servidor de sincronização do Mercado Pago indisponível neste ambiente.';
+        setMpSyncError(msg);
+        return { ok: false, syncedCount: 0, message: msg };
+      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        const msg =
+          data?.message || 'Não foi possível sincronizar pagamentos do Mercado Pago.';
+        setMpSyncError(msg);
+        return { ok: false, syncedCount: 0, message: msg };
+      }
+      if (Array.isArray(data.payments)) {
+        setMpSyncedPayments(data.payments as MercadoPagoSyncedPayment[]);
+      }
+      mergeServerSaasData(data.agencies, data.notifications);
+      const nowIso = new Date().toISOString();
+      setLastMpSyncAt(nowIso);
+      return {
+        ok: true,
+        syncedCount: Number(data.syncedCount || data.payments?.length || 0),
+      };
+    } catch {
+      const msg = 'Erro de rede ao consultar o Mercado Pago.';
+      setMpSyncError(msg);
+      return { ok: false, syncedCount: 0, message: msg };
+    } finally {
+      setIsSyncingMpPayments(false);
     }
   };
 
   useEffect(() => {
     if (!isRaonAdmin) return;
     refreshSaasAdminFeed();
-    const timer = setInterval(() => {
+    syncMercadoPagoPayments();
+    const feedTimer = setInterval(() => {
       refreshSaasAdminFeed();
-    }, 8000);
-    return () => clearInterval(timer);
+    }, 10000);
+    const mpTimer = setInterval(() => {
+      syncMercadoPagoPayments();
+    }, 45000);
+    return () => {
+      clearInterval(feedTimer);
+      clearInterval(mpTimer);
+    };
   }, [isRaonAdmin]);
 
   const markSaasNotificationsRead = async (notifId?: string) => {
@@ -750,7 +821,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     publicOwnerAgencyId ||
     (isRaonAdmin ? viewingAgencyId : currentUser?.agencyId) ||
     agencies[0]?.id ||
-    INITIAL_DEMO_AGENCY.id;
+    '';
 
   const activeWorkspace: AgencyWorkspaceData =
     workspacesByAgencyId[activeWorkspaceId] || createEmptyWorkspace();
@@ -1083,7 +1154,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, message: 'Este e-mail pertence ao administrador geral da plataforma.' };
     }
     const existing = agencies.find(a => a.ownerEmail.toLowerCase() === emailNorm);
-    if (existing) {
+    const canClaimSyncedStub = Boolean(
+      existing &&
+        !existing.passwordHash &&
+        existing.id.startsWith('ag_mp_') &&
+        data.verifiedMercadoPagoId?.trim()
+    );
+    if (existing && !canClaimSyncedStub) {
       return {
         success: false,
         message: 'Já existe uma conta de agência cadastrada com este e-mail. Use "Já sou cliente" ou "Esqueci minha senha".',
@@ -1094,7 +1171,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const plan = saasConfig.plans.find(p => p.id === data.planId) || saasConfig.plans[0];
-    const agencyId = `ag_${generateId()}`;
+    const agencyId = canClaimSyncedStub && existing ? existing.id : `ag_${generateId()}`;
     const passwordHash = await hashSecret(data.password);
     const now = new Date().toISOString();
     const isVerifiedMP = Boolean(data.verifiedMercadoPagoId?.trim());
@@ -1129,8 +1206,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: now,
     };
 
-    const emptyWs = createEmptyWorkspace(newAgency);
-    setAgencies(prev => [newAgency, ...prev]);
+    const emptyWs = workspacesByAgencyId[agencyId] || createEmptyWorkspace(newAgency);
+    setAgencies(prev => {
+      if (canClaimSyncedStub) {
+        return prev.map(a => (a.id === agencyId ? newAgency : a));
+      }
+      return [newAgency, ...prev];
+    });
     setWorkspacesByAgencyId(prev => ({
       ...prev,
       [agencyId]: emptyWs,
@@ -1555,21 +1637,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteAgencyAccount = (agencyId: string): { success: boolean; message: string } => {
-    if (!isRaonAdmin) return { success: false, message: 'Apenas o Raon Admin pode remover agências.' };
-    if (agencyId === INITIAL_DEMO_AGENCY.id) {
-      return { success: false, message: 'A agência matriz de demonstração não pode ser excluída.' };
-    }
-    setAgencies(prev => prev.filter(a => a.id !== agencyId));
+    if (!isRaonAdmin) return { success: false, message: 'Apenas o Raon Admin pode remover clientes.' };
+    const nextDeleted = Array.from(new Set([...deletedAgencyIdsRef.current, agencyId]));
+    deletedAgencyIdsRef.current = nextDeleted;
+    setDeletedAgencyIds(nextDeleted);
+    setAgencies(prev => {
+      const remaining = prev.filter(a => a.id !== agencyId);
+      if (viewingAgencyId === agencyId) {
+        setViewingAgencyId(remaining[0]?.id || '');
+      }
+      return remaining;
+    });
     setWorkspacesByAgencyId(prev => {
       const next = { ...prev };
       delete next[agencyId];
       return next;
     });
+    setSaasNotifications(prev => prev.filter(n => n.agencyId !== agencyId));
     fetch(`/api/saas/agencies/${agencyId}`, { method: 'DELETE' }).catch(() => {});
-    if (viewingAgencyId === agencyId) {
-      setViewingAgencyId(INITIAL_DEMO_AGENCY.id);
-    }
-    return { success: true, message: 'Agência removida do sistema.' };
+    return { success: true, message: 'Cliente excluído permanentemente do painel.' };
   };
 
   // Multi-Tenant SaaS Auth (Raon Admin, Agency Owner, or Agency Coordinator by CPF)
@@ -1740,14 +1826,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const raonAdminUser: UserProfile = {
         ...INITIAL_USER,
         role: 'raon_admin',
-        agencyId: agencies[0]?.id || INITIAL_DEMO_AGENCY.id,
+        agencyId: agencies[0]?.id || '',
       };
       setCurrentUser(raonAdminUser);
-      setViewingAgencyId(agencies[0]?.id || INITIAL_DEMO_AGENCY.id);
+      setViewingAgencyId(agencies[0]?.id || '');
       setActiveMenuState('saas_agencies');
       setSelectedTripId(null);
       localStorage.setItem(SAAS_SESSION_KEY, JSON.stringify(raonAdminUser));
       refreshSaasAdminFeed();
+      syncMercadoPagoPayments();
       return { success: true };
     }
 
@@ -3225,8 +3312,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resetProductsToInitial = () => {
-    setProducts(INITIAL_PRODUCTS);
-    logAction('Restauração de Catálogo', 'product', 'all', 'Catálogo de produtos restaurado para os itens padrão da Raon System.');
+    setProducts([]);
+    logAction('Limpeza de Catálogo', 'product', 'all', 'Catálogo de produtos limpo.');
   };
 
   const buyProduct = (
@@ -3315,30 +3402,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resetAllData = () => {
-    if (activeWorkspaceId === INITIAL_DEMO_AGENCY.id) {
-      setWorkspacesByAgencyId(prev => ({
-        ...prev,
-        [INITIAL_DEMO_AGENCY.id]: {
-          trips: INITIAL_TRIPS,
-          travelers: INITIAL_TRAVELERS,
-          registrations: INITIAL_REGISTRATIONS,
-          payments: INITIAL_PAYMENTS,
-          expenses: INITIAL_EXPENSES,
-          partners: INITIAL_PARTNERS,
-          products: INITIAL_PRODUCTS,
-          coordinators: [],
-          auditLogs: INITIAL_AUDIT_LOGS,
-          settings: INITIAL_SETTINGS,
-        },
-      }));
-    } else {
-      const ag = agencies.find(a => a.id === activeWorkspaceId);
-      setWorkspacesByAgencyId(prev => ({
-        ...prev,
-        [activeWorkspaceId]: createEmptyWorkspace(ag),
-      }));
-    }
-    logAction('Restauração de Fábrica', 'setting', 'main', 'Dados da agência atual restaurados.');
+    if (!activeWorkspaceId) return;
+    const ag = agencies.find(a => a.id === activeWorkspaceId);
+    setWorkspacesByAgencyId(prev => ({
+      ...prev,
+      [activeWorkspaceId]: createEmptyWorkspace(ag),
+    }));
+    logAction('Restauração de Fábrica', 'setting', 'main', 'Dados da agência atual limpos.');
   };
 
   const exportDatabaseJson = (): string => {
@@ -3413,6 +3483,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         planCapabilities,
         saasNotifications,
         unreadNotificationsCount,
+        mpSyncedPayments,
+        isSyncingMpPayments,
+        mpSyncError,
+        lastMpSyncAt,
+        syncMercadoPagoPayments,
         refreshSaasAdminFeed,
         markSaasNotificationsRead,
         saasConfig,

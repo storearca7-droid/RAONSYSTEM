@@ -17,6 +17,7 @@ import {
   ExternalLink,
   RefreshCw,
   Clock,
+  Crown,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { RaonLogo } from '../common/RaonLogo';
@@ -35,10 +36,20 @@ interface MercadoPagoPixCharge {
   expiresAt: string;
 }
 
+interface LifetimeSuccessState {
+  ownerName: string;
+  ownerEmail: string;
+  ownerPassword: string;
+  paymentId?: string;
+  emailSent: boolean;
+  emailConfigured: boolean;
+  emailMessage?: string;
+}
+
 const MP_SIGNUP_DRAFT_KEY = 'raon_mp_signup_draft_v1';
 
 export const SaaSCheckoutPage: React.FC = () => {
-  const { saasConfig, setAuthScreen, registerSaaSAgency } = useApp();
+  const { saasConfig, setAuthScreen, registerSaaSAgency, login } = useApp();
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>(
     saasConfig.plans.find(p => p.highlight)?.id || saasConfig.plans[0]?.id || 'mensal_com_implantacao'
@@ -68,6 +79,8 @@ export const SaaSCheckoutPage: React.FC = () => {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingSuccessMsg, setPendingSuccessMsg] = useState<string | null>(null);
+  const [lifetimeSuccess, setLifetimeSuccess] = useState<LifetimeSuccessState | null>(null);
+  const [isEnteringAccount, setIsEnteringAccount] = useState(false);
 
   const selectedPlan =
     saasConfig.plans.find(p => p.id === selectedPlanId) || saasConfig.plans[0];
@@ -132,16 +145,25 @@ export const SaaSCheckoutPage: React.FC = () => {
               if (!mpData) return;
               if (mpData.status === 'approved') {
                 sessionStorage.removeItem(MP_SIGNUP_DRAFT_KEY);
-                await registerSaaSAgency({
+                const isLifetimeDraft = draft.selectedPlanId === 'vitalicio_personalizado';
+                const regRes = await registerSaaSAgency({
                   ownerName: draft.ownerName,
                   ownerEmail: draft.ownerEmail,
                   ownerPhone: draft.ownerPhone,
                   password: draft.password,
                   planId: draft.selectedPlanId,
                   paymentMethod: draft.paymentMethod,
-                  autoLogin: true,
+                  autoLogin: !isLifetimeDraft,
                   verifiedMercadoPagoId: String(mpData.id),
                 });
+                if (isLifetimeDraft && regRes.success) {
+                  await triggerLifetimeConfirmation({
+                    name: draft.ownerName,
+                    email: draft.ownerEmail,
+                    pass: draft.password,
+                    paymentId: String(mpData.id),
+                  });
+                }
               } else if (
                 (mpData.status === 'pending' || mpData.status === 'in_process') &&
                 draft.paymentMethod === 'Boleto'
@@ -205,10 +227,56 @@ export const SaaSCheckoutPage: React.FC = () => {
     return true;
   };
 
+  const triggerLifetimeConfirmation = async (params: {
+    name: string;
+    email: string;
+    pass: string;
+    paymentId?: string;
+  }) => {
+    let emailSent = false;
+    let emailConfigured = true;
+    let emailMessage = '';
+
+    try {
+      const emailRes = await fetch('/api/saas/send-lifetime-welcome-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: params.email.trim(),
+          name: params.name.trim(),
+          paymentId: params.paymentId || '',
+          whatsapp: saasConfig.supportWhatsapp,
+        }),
+      });
+      const data = await emailRes.json().catch(() => null);
+      if (data) {
+        emailSent = Boolean(data.sent);
+        emailConfigured = data.configured !== false;
+        emailMessage = typeof data.message === 'string' ? data.message : '';
+      }
+    } catch {
+      emailMessage = 'Não foi possível confirmar o envio do e-mail automático neste instante.';
+    }
+
+    setLifetimeSuccess({
+      ownerName: params.name.trim(),
+      ownerEmail: params.email.trim(),
+      ownerPassword: params.pass,
+      paymentId: params.paymentId,
+      emailSent,
+      emailConfigured,
+      emailMessage,
+    });
+  };
+
   const finalizeRegistration = async (
     verifiedPaymentId?: string,
     pendingPaymentId?: string
   ) => {
+    const isLifetimeApproved =
+      selectedPlan.id === 'vitalicio_personalizado' &&
+      (paymentMethod !== 'Boleto' || Boolean(verifiedPaymentId));
+
     setIsSubmitting(true);
     const res = await registerSaaSAgency({
       ownerName,
@@ -217,7 +285,7 @@ export const SaaSCheckoutPage: React.FC = () => {
       password,
       planId: selectedPlan.id,
       paymentMethod,
-      autoLogin: true,
+      autoLogin: !isLifetimeApproved,
       verifiedMercadoPagoId: verifiedPaymentId,
       pendingMercadoPagoId: pendingPaymentId,
     });
@@ -234,6 +302,16 @@ export const SaaSCheckoutPage: React.FC = () => {
 
     if (res.agency && res.agency.subscriptionStatus === 'pending_payment') {
       setPendingSuccessMsg(res.message);
+      return;
+    }
+
+    if (isLifetimeApproved) {
+      await triggerLifetimeConfirmation({
+        name: ownerName,
+        email: ownerEmail,
+        pass: password,
+        paymentId: verifiedPaymentId || mpPixCharge?.id || undefined,
+      });
     }
   };
 
@@ -554,7 +632,91 @@ export const SaaSCheckoutPage: React.FC = () => {
       </header>
 
       <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 lg:py-10">
-        {pendingSuccessMsg ? (
+        {lifetimeSuccess ? (
+          <div className="mx-auto max-w-2xl rounded-3xl border-2 border-emerald-200 bg-white p-8 sm:p-10 shadow-xl text-center space-y-6">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-emerald-500 to-emerald-600 text-white shadow-lg">
+              <Crown className="h-10 w-10" />
+            </div>
+
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-700">
+                <CheckCircle2 className="h-4 w-4" />
+                Pagamento Aprovado · Plano Vitalício Personalizado
+              </span>
+              <h1 className="text-2xl sm:text-3xl font-black text-slate-900">
+                Parabéns, {lifetimeSuccess.ownerName.split(' ')[0]}! Seu sistema exclusivo vai começar!
+              </h1>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl mx-auto">
+                Recebemos a confirmação do seu pagamento do <strong>Aplicativo Próprio Completo e Personalizado (Vitalício)</strong>. Clique no botão do WhatsApp abaixo para falar diretamente com a nossa equipe e iniciarmos a criação do seu sistema personalizado!
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left text-xs space-y-2">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">E-mail cadastrado:</span>
+                <strong className="text-slate-900 break-all">{lifetimeSuccess.ownerEmail}</strong>
+              </div>
+              {lifetimeSuccess.paymentId && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Pagamento Mercado Pago:</span>
+                  <strong className="font-mono text-[#0066FF]">#{lifetimeSuccess.paymentId}</strong>
+                </div>
+              )}
+              <div className="pt-2 border-t border-slate-200 flex items-start gap-2">
+                <Mail className={`h-4 w-4 shrink-0 mt-0.5 ${lifetimeSuccess.emailSent ? 'text-emerald-600' : 'text-amber-600'}`} />
+                <span className={lifetimeSuccess.emailSent ? 'text-emerald-800 font-semibold' : 'text-amber-900'}>
+                  {lifetimeSuccess.emailSent
+                    ? `Enviamos automaticamente uma mensagem de agradecimento para ${lifetimeSuccess.ownerEmail} confirmando que vamos produzir um app personalizado e de alta qualidade para você.`
+                    : lifetimeSuccess.emailMessage ||
+                      'Sua confirmação foi registrada! Clique no WhatsApp abaixo para já iniciar a personalização.'}
+                </span>
+              </div>
+            </div>
+
+            <a
+              href={buildWhatsAppLink(
+                saasConfig.supportWhatsapp,
+                `Olá equipe ${saasConfig.brandName}! Acabei de pagar e ter aprovado o *Aplicativo Próprio Completo e Personalizado (Vitalício)*.\nMeu nome: ${lifetimeSuccess.ownerName}\nE-mail: ${lifetimeSuccess.ownerEmail}${lifetimeSuccess.paymentId ? `\nPagamento Mercado Pago: #${lifetimeSuccess.paymentId}` : ''}\nQuero iniciar a criação do meu sistema personalizado!`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex min-h-[54px] items-center justify-center gap-2.5 rounded-2xl bg-[#25D366] px-6 py-4 text-base font-extrabold text-white shadow-lg hover:bg-[#1EBE5D] transition-all active:scale-[0.98]"
+            >
+              <WhatsAppIcon className="h-5 w-5" />
+              <span>Chamar no WhatsApp para Criar Meu Sistema</span>
+            </a>
+
+            <div className="flex flex-col sm:flex-row gap-3 pt-1">
+              <button
+                type="button"
+                disabled={isEnteringAccount}
+                onClick={async () => {
+                  setIsEnteringAccount(true);
+                  const res = await login(
+                    lifetimeSuccess.ownerEmail,
+                    lifetimeSuccess.ownerPassword,
+                    'admin'
+                  );
+                  setIsEnteringAccount(false);
+                  if (!res.success) {
+                    setAuthScreen('login');
+                  }
+                }}
+                className="flex-1 inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#071936] px-5 py-3 text-xs sm:text-sm font-bold text-white hover:bg-[#0B234A] disabled:opacity-60"
+              >
+                <span>{isEnteringAccount ? 'Entrando...' : 'Configurar Minha Agência Agora'}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthScreen('login')}
+                className="min-h-[46px] rounded-xl border border-slate-200 bg-white px-5 py-3 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Ir para Login
+              </button>
+            </div>
+          </div>
+        ) : pendingSuccessMsg ? (
           <div className="mx-auto max-w-xl rounded-3xl border border-amber-200 bg-white p-8 shadow-lg text-center space-y-5">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
               <Clock className="h-8 w-8" />
